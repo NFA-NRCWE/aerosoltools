@@ -491,6 +491,27 @@ class Aerosol1D(TimeOpsMixin, ActivityMixin, SummaryMixin, Plot1DMixin, DecayFit
                 if "Total_conc" in out._data.columns
                 else (getattr(out._primary, "name", None) or out._data.columns[0])
             )
+            target_col = getattr(model, "result_column", None)
+            if target_col:
+                # Keep the original parameter and add the calibrated values as a
+                # new quantity. Used when the calibration maps one dtype onto
+                # another, where overwriting would relabel the column's meaning
+                # without saying so (GitHub #41).
+                source = (
+                    out._data[column]
+                    if column in out._data.columns
+                    else out._extra_data[column]
+                )
+                values = out._ensure_data_robustness(source * m + b)
+                if model.clip_negative:
+                    values = values.clip(lower=0.0)
+                if out._extra_data is None or out._extra_data.empty:
+                    out._extra_data = pd.DataFrame(index=out.time)
+                elif not out._extra_data.index.equals(out.time):
+                    out._extra_data = out._extra_data.reindex(out.time)
+                out._extra_data[str(target_col)] = values
+                out._meta["calibration"] = model.to_dict()
+                return out
             if column in out._data.columns:
                 out._data[column] = out._ensure_data_robustness(
                     out._data[column] * m + b

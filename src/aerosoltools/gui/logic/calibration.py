@@ -228,7 +228,31 @@ class CalibrationDialog(QtWidgets.QDialog):
         )
         self.offset.toggled.connect(lambda *_: self._clear_preview())
         form.addRow("", self.offset)
+
+        self.new_column = QtWidgets.QCheckBox(
+            "Keep the original and save the result as a new parameter"
+        )
+        self.new_column.setToolTip(
+            "Write the calibrated values to a new column in extra_data instead "
+            "of overwriting the measured parameter. Ticked automatically when "
+            "the two sides are different distribution types, where the result "
+            "is a new quantity rather than a corrected one."
+        )
+        self.new_column.toggled.connect(lambda *_: self._clear_preview())
+        form.addRow("", self.new_column)
+
+        self.column_name = QtWidgets.QLineEdit()
+        self.column_name.setPlaceholderText("new parameter name")
+        self.column_name.editingFinished.connect(self._clear_preview)
+        form.addRow("Save as:", self.column_name)
         outer.addLayout(form)
+
+        # Shown only when the two sides are different distribution types.
+        self.dtype_warning = QtWidgets.QLabel()
+        self.dtype_warning.setWordWrap(True)
+        self.dtype_warning.setStyleSheet("padding:4px;")
+        self.dtype_warning.setVisible(False)
+        outer.addWidget(self.dtype_warning)
 
         self.preview = QtWidgets.QLabel("Click Preview to fit the calibration factors.")
         self.preview.setWordWrap(True)
@@ -288,7 +312,49 @@ class CalibrationDialog(QtWidgets.QDialog):
                 "Fit an intercept as well as a gain. Off by default: identical "
                 "instruments should agree through the origin."
             )
+        self._sync_dtype_warning()
         self._clear_preview()
+
+    def _dtypes(self):
+        """``(target dtype, reference dtype)`` for the current pair."""
+        target, ref = self._target_ref()
+        return (
+            str(getattr(target.obj, "dtype", "") or ""),
+            str(getattr(ref.obj, "dtype", "") or ""),
+        )
+
+    def _crosses_dtype(self) -> bool:
+        a, b = self._dtypes()
+        return bool(a and b and a != b)
+
+    def _sync_dtype_warning(self) -> None:
+        """Warn, and default to a new column, when the two sides differ.
+
+        Calibrating one dtype against another is legitimate — a DiSCmini number
+        concentration against an aethalometer's black carbon, say — but the gain
+        is then a *conversion* between two quantities, not a correction of one
+        instrument towards another. Overwriting the measured parameter would
+        relabel its meaning without saying so (GitHub #41).
+        """
+        target, ref = self._target_ref()
+        a, b = self._dtypes()
+        cross = self._crosses_dtype()
+        self.dtype_warning.setVisible(cross)
+        if not cross:
+            return
+        ua = str(getattr(target.obj, "unit", "") or "?")
+        ub = str(getattr(ref.obj, "unit", "") or "?")
+        self.dtype_warning.setText(
+            f"⚠ Different distribution types: {target.label} is {a} [{ua}] and "
+            f"{ref.label} is {b} [{ub}]. The gain converts between two "
+            f"quantities rather than correcting one instrument towards the "
+            f"other, so the result is saved as a new parameter and the "
+            f"relation is recorded with the calibration."
+        )
+        if not self.new_column.isChecked():
+            self.new_column.setChecked(True)
+        if not self.column_name.text().strip():
+            self.column_name.setText(f"{b} (from {ref.label})")
 
     def _clear_preview(self) -> None:
         self._model = None
@@ -309,8 +375,16 @@ class CalibrationDialog(QtWidgets.QDialog):
             basis=self._basis(),
             include_offset=include_offset,
             minimum_r_squared=_R2_MIN,
+            result_column=self._result_column(),
             **self.align_kwargs,
         )
+
+    def _result_column(self):
+        """The extra_data column to write into, or None to overwrite."""
+        if self._basis() != BASIS_TOTAL or not self.new_column.isChecked():
+            return None
+        _target, ref = self._target_ref()
+        return self.column_name.text().strip() or f"Calibrated ({ref.label})"
 
     # -- preview / apply ---------------------------------------------------
     def _preview(self):

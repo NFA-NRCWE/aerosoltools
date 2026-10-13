@@ -33,6 +33,7 @@ Two bases are supported:
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
@@ -83,6 +84,18 @@ class CalibrationModel:
         target_instrument / reference_instrument: Instrument names, for record.
         target_name / reference_name: Human labels (e.g. GUI dataset labels).
         target_unit / reference_unit: Measurement units, for record.
+        target_parameter / reference_parameter: The column each side was fitted
+            on. They need not be the same quantity — a DiSCmini number
+            concentration against an aethalometer's black carbon is a legitimate
+            calibration — so the pair is recorded, together with
+            ``target_dtype`` / ``reference_dtype``, to make the relation the
+            gain expresses readable after the fact (see :attr:`unit_relation`).
+        target_dtype / reference_dtype: Distribution dtype of each side.
+        result_column: When set, applying the model writes the calibrated values
+            to this ``extra_data`` column instead of overwriting the target
+            parameter. Intended for a calibration *across* dtypes, where the
+            result is a new quantity rather than a corrected one. Only
+            meaningful for ``basis="total"``.
         bin_mids: Size-bin midpoints (nm) the per-bin fit was computed on.
         align: Time-alignment settings used (match/tolerance/rebin/activity).
     """
@@ -102,6 +115,11 @@ class CalibrationModel:
     reference_name: str = ""
     target_unit: str = ""
     reference_unit: str = ""
+    target_parameter: str = ""
+    reference_parameter: str = ""
+    target_dtype: str = ""
+    reference_dtype: str = ""
+    result_column: Optional[str] = None
     bin_mids: list[float] = field(default_factory=list)
     align: dict = field(default_factory=dict)
 
@@ -111,6 +129,37 @@ class CalibrationModel:
                 f"Unknown calibration basis {self.basis!r}; "
                 f"expected one of {_VALID_BASES}."
             )
+
+    @property
+    def crosses_dtype(self) -> bool:
+        """True when the two sides are different distribution types.
+
+        The gain is then not a correction of one instrument towards another but
+        a conversion between two quantities, and it carries their units with it.
+        """
+        a, b = str(self.target_dtype), str(self.reference_dtype)
+        return bool(a and b and a != b)
+
+    @property
+    def unit_relation(self) -> str:
+        """One line naming what the gain converts, e.g. for the metadata.
+
+        ``"Total_conc [cm⁻³] (dN) -> IR BCc [ng/m³] (dM)"``.
+        """
+
+        def side(param, unit, dtype):
+            bits = param or "?"
+            if unit:
+                bits += f" [{unit}]"
+            if dtype:
+                bits += f" ({dtype})"
+            return bits
+
+        return (
+            f"{side(self.target_parameter, self.target_unit, self.target_dtype)}"
+            f" -> "
+            f"{side(self.reference_parameter, self.reference_unit, self.reference_dtype)}"
+        )
 
     @property
     def n_applied(self) -> int:
@@ -135,6 +184,15 @@ class CalibrationModel:
             "reference_name": self.reference_name,
             "target_unit": self.target_unit,
             "reference_unit": self.reference_unit,
+            "target_parameter": self.target_parameter,
+            "reference_parameter": self.reference_parameter,
+            "target_dtype": self.target_dtype,
+            "reference_dtype": self.reference_dtype,
+            "result_column": self.result_column,
+            # Derived, but written out so an exported calibration says what the
+            # gain converts without the reader having to reassemble it.
+            "unit_relation": self.unit_relation,
+            "crosses_dtype": self.crosses_dtype,
             "bin_mids": [float(d) for d in self.bin_mids],
             "align": dict(self.align),
         }
@@ -255,15 +313,23 @@ def _validate_pair(target, reference, basis: str) -> None:
             f"Unknown calibration basis {basis!r}; expected one of {_VALID_BASES}."
         )
 
-    # Units: when both are known they must match — calibrating instruments that
-    # report different quantities/units is almost always a mistake.
+    # Units: a mismatch used to be refused outright. It is allowed now, because
+    # calibrating one quantity against another is a real thing to want — a
+    # DiSCmini number concentration against an aethalometer's black carbon, say
+    # (GitHub #41). The gain is then a *conversion* rather than a correction, so
+    # it is warned about rather than silently accepted, and ``result_column``
+    # exists to keep the measured parameter alongside the converted one.
     ut = _resolve_unit(target, _total_column(target))
     ur = _resolve_unit(reference, _total_column(reference))
     if ut and ur and ut != ur:
-        raise CalibrationError(
-            f"Incompatible units: target is in '{ut}' but reference is in "
-            f"'{ur}'. Calibration expects the two datasets to measure the same "
-            "quantity in the same unit."
+        warnings.warn(
+            f"Calibrating across units: target is in '{ut}' but reference is in "
+            f"'{ur}'. The fitted gain converts between two different quantities "
+            "rather than correcting one instrument towards another. Pass "
+            "result_column=... to keep the measured parameter and save the "
+            "converted values as a new one.",
+            UserWarning,
+            stacklevel=3,
         )
 
     if basis == BASIS_PER_BIN:
@@ -302,6 +368,7 @@ def fit_calibration(
     rebin_freq: Optional[str] = None,
     rebin_method="mean",
     activity: Optional[str] = None,
+    result_column: Optional[str] = None,
 ) -> CalibrationModel:
     """Fit a :class:`CalibrationModel` mapping ``target`` onto ``reference``.
 
@@ -318,6 +385,11 @@ def fit_calibration(
         include_offset: Fit an intercept ``b`` as well as a gain ``m``. Off by
             default — identical instruments should agree through the origin.
         minimum_r_squared: Per-bin acceptance gate (``basis="per_bin"`` only).
+        result_column: Name of an ``extra_data`` column to write the calibrated
+            values into when the model is applied, instead of overwriting the
+            target parameter. Use it when the two sides are different quantities
+            (see :attr:`CalibrationModel.crosses_dtype`) — the result is then a
+            new measurement, not a corrected one. ``basis="total"`` only.
         match: Time-alignment strategy (``"exact"``/``"nearest"``/``"rebin"``).
         tolerance: Max timestamp separation for ``match="nearest"``.
         rebin_freq: Target cadence for ``match="rebin"``.
@@ -359,6 +431,11 @@ def fit_calibration(
         reference_instrument=str(getattr(reference, "instrument", "")),
         target_unit=_resolve_unit(target, _total_column(target)),
         reference_unit=_resolve_unit(reference, _total_column(reference)),
+        target_parameter=_total_column(target),
+        reference_parameter=_total_column(reference),
+        target_dtype=str(getattr(target, "dtype", "") or ""),
+        reference_dtype=str(getattr(reference, "dtype", "") or ""),
+        result_column=result_column,
         bin_mids=bin_mids,
         align=align,
     )
