@@ -26,6 +26,7 @@ from ..tabs import (
     ComparisonPSDTab,
     CorrelationTab,
     DecayTab,
+    DepositionTab,
     HeatmapTab,
     MetadataTab,
     OverlayTab,
@@ -1051,11 +1052,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if helpers.is_2d(self.obj):
             heat = HeatmapTab(self)
             pm = PMBandsTab(self)
+            dep = DepositionTab(self)
             single_psd = SinglePSDTab(self)
             self.tabs.add_tab(heat, "2D heatmap", 0)
             self.tabs.add_tab(pm, "PM bands", 0)
+            self.tabs.add_tab(dep, "Lung deposition", 0)
             self.tabs.add_tab(single_psd, "PSD", 0)
-            self._tabs += [heat, pm, single_psd]
+            self._tabs += [heat, pm, dep, single_psd]
 
         # Correlated APS (Aerosol3d): the aerodynamic↔optical comparison pane.
         if isinstance(self.active_obj, Aerosol3d) and self.active_obj.is_correlated:

@@ -1072,9 +1072,7 @@ class DecayTab(_PlotTab):
         times, values, unit, metric = self._series()
         ax.plot(times, values, "-", lw=0.8, color="#4c72b0", alpha=0.5)
         ax.plot(times, values, "o", ms=2.5, color="#4c72b0", label=metric)
-        helpers.shade_activities(
-            ax, self.obj, colors=self.main.project.activity_colors
-        )
+        helpers.shade_activities(ax, self.obj, colors=self.main.project.activity_colors)
         ax.set_xlabel("Time")
         ax.set_ylabel(f"{metric}, {unit}".strip(", "))
         ax.grid(True, alpha=0.3)

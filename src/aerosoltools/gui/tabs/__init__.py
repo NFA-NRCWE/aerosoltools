@@ -11,6 +11,7 @@ from __future__ import annotations
 from .aero_optical import AeroOpticalTab
 from .correlation import CorrelationTab
 from .decay import DecayTab
+from .deposition import DepositionTab
 from .heatmap import HeatmapTab
 from .metadata import MetadataTab
 from .overlay import OverlayTab
@@ -25,6 +26,7 @@ __all__ = [
     "AeroOpticalTab",
     "ComparisonPSDTab",
     "CorrelationTab",
+    "DepositionTab",
     "DecayTab",
     "HeatmapTab",
     "MetadataTab",
