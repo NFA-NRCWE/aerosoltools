@@ -21,6 +21,7 @@ class Plot1DMixin:
         ax: Axes | None = None,
         mark_activities: bool | Sequence[str] = False,
         parameter: Union[int, str] = 0,
+        activity_colors: dict | None = None,
     ) -> tuple[Figure, Axes]:
         """Plot a selected scalar channel versus time for a multi-channel
         object.
@@ -40,6 +41,11 @@ class Plot1DMixin:
                 Index or column name of the signal to plot. If ``int``, it is
                 interpreted as a positional index into :attr:`data.columns`. If
                 ``str``, it is treated as a column label. Defaults to ``0``.
+            activity_colors (dict | None, optional):
+                ``{activity name: colour}`` overriding the shading colours that
+                would otherwise be taken in turn from
+                :data:`~aerosoltools._core._shading.ACTIVITY_PALETTE`. Only the
+                activities you name are affected.
 
         Returns:
             tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]:
@@ -154,7 +160,13 @@ class Plot1DMixin:
             selected = _shading.resolve_activities(
                 self._activity_periods, mark_activities
             )
-            _shading.shade_activities(ax, self._activity_periods, selected, zorder=3)
+            _shading.shade_activities(
+                ax,
+                self._activity_periods,
+                selected,
+                zorder=3,
+                colors=activity_colors,
+            )
 
             # Clamp x-limits to the actual data range.
             left = float(mdates.date2num(self.time.min()))

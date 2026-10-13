@@ -77,6 +77,7 @@ class Plot2DMixin:
         dtype: str | None = None,
         color=None,
         label: str | None = None,
+        activity_colors: dict | None = None,
     ):
         """Plot mean particle size distributions for one or more activities.
 
@@ -101,6 +102,10 @@ class Plot2DMixin:
                 name. Only meaningful when a single activity is drawn, and
                 intended for the same overlay case as ``color`` -- naming the
                 *dataset* rather than the activity. Default is None.
+            activity_colors (dict | None): ``{activity name: colour}`` overriding
+                the colours that would otherwise be taken in turn from
+                :data:`~aerosoltools._core._shading.ACTIVITY_PALETTE`. Only the
+                activities you name are affected.
 
         Returns:
             tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]: The
@@ -166,13 +171,9 @@ class Plot2DMixin:
             y_label_dtype = clas.dtype
         ax.set_ylabel(f"{y_label_dtype}, {clas.unit}")
 
-        # Assign colors per activity
-        all_activities = sorted(clas._activity_periods.keys())
-        color_map = plt.colormaps.get_cmap("gist_ncar")
-        activity_colors = {
-            activity: color_map(i / max(1, len(all_activities)))
-            for i, activity in enumerate(all_activities)
-        }
+        # One colour per activity, from the shared helper so the curves match
+        # the shaded spans on every other plot.
+        curve_colors = _shading.activity_colors(clas._activity_periods, activity_colors)
 
         # Determine which activities to plot
         selected_activities = activities if activities is not None else clas.activities
@@ -187,7 +188,7 @@ class Plot2DMixin:
             )
             if np.all(np.isnan(avg_act)):
                 continue
-            activity_color = activity_colors.get(activity, None)
+            activity_color = curve_colors.get(activity, None)
 
             curve_color = color if color is not None else (activity_color or "black")
             curve_label = label if label is not None else activity
@@ -215,6 +216,7 @@ class Plot2DMixin:
         fraction: bool = False,
         cumulative: bool = False,
         mark_activities: bool | Sequence[str] = False,
+        activity_colors: dict | None = None,
     ):
         """Plot time series of one or more size-selective Pₓ metrics.
 
@@ -236,6 +238,11 @@ class Plot2DMixin:
                       successive PM_values (for example PM10 − PM2.5).
                     * True: legend reports cumulative Pₓ at each cut
                       (for example PM2.5, PM10).
+
+            activity_colors (dict | None): ``{activity name: colour}`` overriding
+                the colours that would otherwise be taken in turn from
+                :data:`~aerosoltools._core._shading.ACTIVITY_PALETTE`. Only the
+                activities you name are affected.
 
         Returns:
             tuple[matplotlib.figure.Figure, matplotlib.axes.Axes]: The
@@ -321,7 +328,13 @@ class Plot2DMixin:
             selected = _shading.resolve_activities(
                 self._activity_periods, mark_activities
             )
-            _shading.shade_activities(ax, self._activity_periods, selected, zorder=3)
+            _shading.shade_activities(
+                ax,
+                self._activity_periods,
+                selected,
+                zorder=3,
+                colors=activity_colors,
+            )
             # Clip x-axis to actual data range
             left = float(mdates.date2num(self.time.min()))
             right = float(mdates.date2num(self.time.max()))
@@ -439,6 +452,7 @@ class Plot2DMixin:
         ax2: Axes | None = None,
         mark_activities: bool | Sequence[str] = False,
         dtype: str | None = None,
+        activity_colors: dict | None = None,
     ) -> tuple[Figure, NDArray[Any]]:
         """Plot total concentration and a time–size heatmap in one figure.
 
@@ -472,6 +486,10 @@ class Plot2DMixin:
             dtype (str | None): Designator for the desired datatype to be
                 plotted, independent from current datatype.
                 Chose between; 'dN', 'dS', 'dV', 'dM'
+            activity_colors (dict | None): ``{activity name: colour}`` overriding
+                the colours that would otherwise be taken in turn from
+                :data:`~aerosoltools._core._shading.ACTIVITY_PALETTE`. Only the
+                activities you name are affected.
         Returns:
             tuple[matplotlib.figure.Figure, numpy.ndarray]: A tuple with
                 the figure and a NumPy array [ax1, ax2, colorbar].
@@ -564,7 +582,9 @@ class Plot2DMixin:
         bin_edges = clas.bin_edges
 
         # --- Top panel: total concentration (with optional activity shading) ---
-        _, ax_new = clas.plot_total_conc(ax=ax1, mark_activities=mark_activities)
+        _, ax_new = clas.plot_total_conc(
+            ax=ax1, mark_activities=mark_activities, activity_colors=activity_colors
+        )
         ax1 = ax_new
         ax1 = cast(Axes, ax1)
 
