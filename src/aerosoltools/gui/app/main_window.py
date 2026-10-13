@@ -1056,7 +1056,7 @@ class MainWindow(QtWidgets.QMainWindow):
             single_psd = SinglePSDTab(self)
             self.tabs.add_tab(heat, "2D heatmap", 0)
             self.tabs.add_tab(pm, "PM bands", 0)
-            self.tabs.add_tab(dep, "Lung deposition", 0)
+            self.tabs.add_tab(dep, "Deposition", 0)
             self.tabs.add_tab(single_psd, "PSD", 0)
             self._tabs += [heat, pm, dep, single_psd]
 

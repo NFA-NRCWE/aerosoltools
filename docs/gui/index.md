@@ -199,6 +199,7 @@ Time series <time-series>
 Decay / Source <decay>
 2D heatmap <heatmap>
 PM bands <pm-bands>
+Deposition <deposition>
 PSD <psd>
 Aero ↔ Optical <aero-optical>
 ```

@@ -17,9 +17,15 @@ parameter.
 
 ## Choosing the pair
 
-**X** and **Y** pick the two datasets, and **Parameter** picks the quantity they
-have in common. Which one goes on X matters if you intend to calibrate: the X
-dataset is treated as the reference.
+**X** and **Y** pick the two datasets, and **parameter_x** / **parameter_y** pick
+what to plot from each — independently. They need not be the same quantity: a
+DiSCmini's number concentration against an aethalometer's black carbon is a
+perfectly good question, and so is one instrument's size bin against another's
+total. Each list holds its own dataset's columns, with the size bins in numeric
+order.
+
+Which one goes on X matters if you intend to calibrate: the X dataset is treated
+as the reference.
 
 **Activity** restricts the comparison to one marked activity. This is more useful
 than it sounds — instruments often agree well while they are side by side and
@@ -108,6 +114,9 @@ b = at.load_ns_file("nanoscan_b.csv")
 
 at.plot_correlation(a, b, parameter="Total_conc", match="nearest", tolerance="30s")
 at.bland_altman_analysis(a, b, parameter="Total_conc", match="nearest")
+
+# parameter_x / parameter_y: a tuple reads as (X, Y)
+at.plot_correlation(a, b, parameter=("Total_conc", "27.4"), match="nearest")
 ```
 
 See

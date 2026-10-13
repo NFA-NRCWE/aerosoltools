@@ -33,9 +33,29 @@ moment. One bar per (optical, aerodynamic) size-bin pair, with both its **height
 and its colour** showing concentration — so it reads like a surface while keeping
 the unequally sized bins visibly separate.
 
-The colour scale is **fixed to the dataset's global range**, not rescaled per
-timestamp. That is deliberate: it means dragging the cursor through time gives a
-fair comparison, and a bar that grows really is growing.
+Both diameter axes stay pinned to the instrument's full bin range, so the bars
+sit in the same place whichever moment you look at.
+
+## Top-down
+
+Looks straight down the concentration axis, so the bars read as a plain
+optical × aerodynamic **heat map** — easier to compare between moments than a
+3-D view, and the natural way to look for structure off the diagonal. Untick it
+and your own rotation comes back; the tab remembers wherever you left the
+camera.
+
+## Colour scale
+
+What the colours — and the bar heights — are scaled to:
+
+- **Whole series** (default) — one scale for the whole record. Dragging the
+  cursor through time then gives a fair comparison, and a bar that grows really
+  is growing.
+- **This time step** — rescaled to the moment shown. Use it to bring out
+  structure at a low-concentration time that the series scale flattens; just
+  remember that two moments are then no longer comparable.
+- **Manual** — the limits you type, which is how you make two *datasets*
+  comparable.
 
 ## Reading it
 

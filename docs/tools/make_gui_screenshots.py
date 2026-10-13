@@ -56,8 +56,17 @@ import sys
 import traceback
 from typing import Callable, Optional
 
-import matplotlib.dates as mdates
-import pandas as pd
+# Before Qt is imported: render as if on an unscaled 96-DPI display, whatever
+# this machine's display scaling is set to. The theme sizes its fonts in points,
+# so on a 125 %-scaled display (120 logical DPI) every control comes out 1.25x
+# larger and the widest panes no longer fit the window -- the screenshots then
+# differ from one machine to the next, with the right-hand edge clipped on some.
+os.environ.setdefault("QT_FONT_DPI", "96")
+os.environ.setdefault("QT_AUTO_SCREEN_SCALE_FACTOR", "0")
+os.environ.setdefault("QT_SCALE_FACTOR", "1")
+
+import matplotlib.dates as mdates  # noqa: E402
+import pandas as pd  # noqa: E402
 
 # --- The campaign project ----------------------------------------------------
 # The period both instrument sets were actively measuring. Everything is cropped
@@ -110,6 +119,8 @@ APS_FILE = ("tests/data/Sample_APS_correlated.txt", "APS", "APS (correlated)")
 
 # Wide enough that no tab's controls are clipped. The Decay and Correlation
 # panes are the widest — check those two first if this is ever reduced.
+# :func:`window_size` shrinks it to fit a smaller screen rather than letting the
+# window manager clamp it, which would clip the right-hand edge.
 WINDOW_SIZE = (1960, 1000)
 
 
@@ -136,6 +147,27 @@ def grab(widget, out_dir: str, stem: str, note: str = "") -> Optional[str]:
     return path
 
 
+def window_size(app) -> tuple[int, int]:
+    """:data:`WINDOW_SIZE`, shrunk to fit the screen with room for the frame.
+
+    Asking for a window wider than the desktop does not fail — the window
+    manager silently clamps it, and the layout, already computed for the size we
+    asked for, spills over the right-hand edge. Clamping it ourselves instead
+    gives a narrower but complete capture.
+    """
+    screen = app.primaryScreen()
+    if screen is None:
+        return WINDOW_SIZE
+    avail = screen.availableGeometry()
+    width = min(WINDOW_SIZE[0], avail.width() - 16)
+    height = min(WINDOW_SIZE[1], avail.height() - 16)
+    if (width, height) != WINDOW_SIZE:
+        print(
+            f"  (screen is {avail.width()}x{avail.height()}; capturing at {width}x{height})"
+        )
+    return width, height
+
+
 def make_window(app, theme_mode: str):
     """Create and show a MainWindow at the documented size."""
     from aerosoltools.gui.app.main_window import MainWindow
@@ -144,7 +176,7 @@ def make_window(app, theme_mode: str):
     theme.apply_qt_theme(app, theme_mode)
     theme.apply_mpl_theme(theme_mode)
     win = MainWindow()
-    win.resize(*WINDOW_SIZE)
+    win.resize(*window_size(app))
     win.show()
     settle(app)
     return win
@@ -258,6 +290,13 @@ def setup_psd_comparison(win, tab) -> None:
     tab.refresh()
 
 
+def setup_deposition(win, tab) -> None:
+    """Show the total alongside the three regions, and the ambient reference."""
+    tab.region_boxes["total"].setChecked(True)
+    tab.ambient.setChecked(True)
+    tab.refresh()
+
+
 # --- What to capture from the campaign project -------------------------------
 # (tab title as shown in the GUI, output file stem, optional setup callable)
 CAMPAIGN_CAPTURES: list[tuple[str, str, Optional[Callable]]] = [
@@ -266,6 +305,7 @@ CAMPAIGN_CAPTURES: list[tuple[str, str, Optional[Callable]]] = [
     ("Time series", "tab-timeseries", None),
     ("2D heatmap", "tab-heatmap", None),
     ("PM bands", "tab-pm-bands", None),
+    ("Deposition", "tab-deposition", setup_deposition),
     ("Summary", "tab-summary", setup_summary),
     ("Overlay", "tab-overlay", setup_overlay),
     ("Correlation", "tab-correlation", setup_correlation),

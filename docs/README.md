@@ -120,10 +120,23 @@ on a maintainer's machine and committed, and the docs build itself never needs
 Qt. The script refuses to run under `QT_QPA_PLATFORM=offscreen` rather than
 producing textless images.
 
+**It renders at 96 DPI whatever your display scaling is.** The Qt theme sizes
+its fonts in *points*, so on a 125 %-scaled display (120 logical DPI) every
+control comes out 1.25x larger and the widest panes stop fitting the window —
+the right-hand edge (the plot legend, `Save plot…`) then gets clipped, and the
+screenshots look different from one machine to the next. The script sets
+`QT_FONT_DPI=96` before importing Qt, and shrinks the window to fit a screen
+smaller than `WINDOW_SIZE` rather than letting the window manager clamp it. If a
+regenerated screenshot suddenly looks zoomed in, check that nothing in your
+environment is overriding those.
+
 **When to re-run it.** After any UI change that alters what a tab looks like —
 new or renamed controls, a changed layout, a restyled theme. The pages describe
 controls by name, so if you rename one, update the corresponding
 `docs/gui/<tab>.md` too.
+
+Adding or removing a tab changes the tab bar in **every** full-window
+screenshot, so re-run all three passes, not just the one you touched.
 
 **If a tab is added, renamed or removed.** The script's `CAMPAIGN_CAPTURES` list
 maps a tab's title, exactly as it appears in the GUI, to an output file name and

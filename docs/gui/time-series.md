@@ -69,6 +69,21 @@ The remaining buttons act on the task selected in the list:
   Double-clicking a task in the list does the same thing.
 - **Rename selected activity** — rename it everywhere it applies.
 - **Delete selected activity** — remove it from the project.
+- **Colour selected activity…** — pick the colour it is shaded with, everywhere
+  it is plotted. Without a pick, each new task takes the next free colour from a
+  shared palette, so adding a task never recolours the ones you already have.
+  The list shows each task's colour as a swatch, and the pick is saved with the
+  project.
+- **Combine activities…** — build a new task out of two or more existing ones.
+  Tick the ones to combine and choose:
+
+  - **Union** — every period of any of them, with overlapping or touching
+    periods merged into one.
+  - **Intersection** — only the time *all* of them cover: "sanding **while**
+    extraction was off". If they never overlap you still get the task, with no
+    periods, so you can see that and delete it.
+
+  The tasks you combine are kept — removing them afterwards is up to you.
 - **Copy all periods** — puts every task's periods on the clipboard as
   *Activity / Start / End* columns, ready to paste into Excel or a report.
 
@@ -151,6 +166,9 @@ data.timerebin("1min")        # Resample
 data.timesmooth(5)            # Smooth
 data.timeshift(-30)           # Time shift
 data.plot_timeseries()
+
+# Colour selected activity… — the same override from a script
+data.plot_total_conc(mark_activities=True, activity_colors={"Sanding": "#d62728"})
 ```
 
 See [2 — Time adjustments](../examples/02-time-adjustments.ipynb),
