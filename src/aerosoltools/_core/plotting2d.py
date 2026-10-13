@@ -67,6 +67,12 @@ class Plot2DMixin:
 
         avg_act = act_data.mean().to_numpy(dtype=float)
         std_act = act_data.std().to_numpy(dtype=float)
+        # A PSD is a distribution *over diameter*, so a bin with no measured
+        # diameter has no place on it (GitHub #1).
+        sized = self._sized_bins
+        if not sized.all() and sized.shape[0] == avg_act.shape[0]:
+            avg_act = np.where(sized, avg_act, np.nan)
+            std_act = np.where(sized, std_act, np.nan)
         return bin_mids, avg_act, std_act
 
     def plot_psd(
@@ -602,6 +608,12 @@ class Plot2DMixin:
 
         # --- Handle color scale limits ----------------------------------------
         z_data = data.copy()
+        # The heatmap is a map over diameter, so an under-range catch-all has
+        # no column on it -- blanked rather than drawn at a nominal size, and
+        # left out of the colour-scale limits below (GitHub #1).
+        sized = self._sized_bins
+        if not sized.all() and sized.shape[0] == z_data.shape[1]:
+            z_data = z_data.mask(~np.broadcast_to(sized, z_data.shape))
         if y_3d != (0, 0):
             zmin, zmax = y_3d
             if zmin != 0:

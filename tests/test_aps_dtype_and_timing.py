@@ -72,6 +72,68 @@ def test_unknown_dtype_is_rejected(bad):
         load_aps_file(_AERO, dtype=bad)
 
 
+def test_the_catch_all_takes_tsis_geometry():
+    """Its own two numbers change; every other edge is left alone (GitHub #1)."""
+    aps = load_aps_file(_AERO)
+    edges = np.asarray(aps.metadata["bin_edges"], dtype=float)
+    mids = np.asarray(aps.metadata["bin_mids"], dtype=float)
+
+    assert mids[0] == pytest.approx(300.0)  # AIM's representative diameter
+    assert edges[0] == pytest.approx(297.0)  # the lower edge AIM's 1/4 implies
+    # ... which makes the derived width agree with the constant we un-normalize
+    # a /dlogDp export with, so there is one geometry rather than two.
+    assert np.diff(np.log10(edges))[0] == pytest.approx(
+        _AIM_DLOGDP_UNDER_RANGE, abs=1e-4
+    )
+    # Edges are built as midpoints between successive mids, so overriding the
+    # catch-all's mid before that would drag bin 1's lower edge down with it.
+    assert edges[1] == pytest.approx(528.2)
+    assert np.diff(np.log10(edges))[1:].max() < 0.032
+
+
+def test_the_catch_all_is_left_out_of_size_resolved_derivations():
+    """It has no measured diameter, so nothing derived from one uses it."""
+    aps = load_aps_file(_AERO)
+    bin0 = str(aps.metadata["bin_mids"][0])
+
+    mass = aps.dtype_converter("dM", False)
+    assert mass.data[bin0].isna().all()
+    # The sized bins are untouched.
+    other = str(aps.metadata["bin_mids"][1])
+    assert mass.data[other].notna().any()
+
+    # ... but its counts stay in the number total, which is the whole point.
+    plain = _bins(aps)
+    assert np.nansum(plain[0]) == pytest.approx(
+        float(aps.data["Total_conc"].iloc[0]), rel=1e-6
+    )
+    assert plain[0][0] > 0
+
+
+def test_a_correlated_file_is_time_corrected_by_default():
+    plain = load_aps_file(_CORR, time_scale=1.0).time
+    auto = load_aps_file(_CORR).time
+
+    assert (auto[-1] - auto[0]) / (plain[-1] - plain[0]) == pytest.approx(
+        APS_CORRELATED_TIME_SCALE, rel=1e-6
+    )
+    assert load_aps_file(_CORR).metadata["time_scale"] == APS_CORRELATED_TIME_SCALE
+
+
+def test_an_aerodynamic_only_file_is_not_corrected_by_default():
+    # An aerodynamic-only *export* of a correlated *collection* looks identical
+    # to an ordinary one, so the caller has to say so explicitly.
+    auto = load_aps_file(_AERO).time
+    plain = load_aps_file(_AERO, time_scale=1.0).time
+    assert list(auto) == list(plain)
+    assert load_aps_file(_AERO).metadata["time_scale"] is None
+
+    told = load_aps_file(_AERO, time_scale=APS_CORRELATED_TIME_SCALE).time
+    assert (told[-1] - told[0]) / (plain[-1] - plain[0]) == pytest.approx(
+        APS_CORRELATED_TIME_SCALE, rel=1e-6
+    )
+
+
 def test_time_scale_stretches_about_the_first_sample():
     plain = load_aps_file(_AERO).data.index
     scaled = load_aps_file(_AERO, time_scale=APS_CORRELATED_TIME_SCALE).data.index

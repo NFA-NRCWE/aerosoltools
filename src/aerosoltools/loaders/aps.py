@@ -34,6 +34,18 @@ _APS_OPTICAL_RANGE_NM = (500.0, 20000.0)
 _AIM_DLOGDP_SIZED = 1.0 / 32.0
 _AIM_DLOGDP_UNDER_RANGE = 1.0 / 4.0
 
+#: TSI's own treatment of the leading "<x" catch-all bin. AIM's 1/4 Δlog₁₀(Dp)
+#: for it implies a lower edge of 528.2 / 10**0.25 = 297.0 nm, and it uses
+#: 300 nm as the bin's representative diameter when it converts to dS/dV/dM.
+#: The column headers would instead put the bin at 487.0-528.2 nm with a mid of
+#: 514.5 — a *sized* bin's geometry, which this one is not. We follow the
+#: manufacturer (GitHub #1): the lower edge is replaced so the derived
+#: Δlog₁₀(Dp) is exactly AIM's 1/4, and the mid with AIM's nominal 300 nm.
+#: Nothing size-resolved uses that mid by default — see ``_sized_bins`` — so it
+#: only matters where a caller explicitly opts the bin back in.
+_UNDER_RANGE_EDGE_NM = 297.0
+_UNDER_RANGE_MID_NM = 300.0
+
 #: Time-base stretch for *correlated* exports: a correlated measurement takes
 #: about 1.095 × the nominal sample time, which the instrument does not account
 #: for, so its timestamps run progressively early (JesBL, GitHub #1). Not applied
@@ -112,7 +124,16 @@ def _aps_bins_nm(headers, lower_um, upper_um):
     mids_um = np.append(lowest, mids_um)
     inner = (mids_um[1:] - mids_um[:-1]) / 2.0 + mids_um[:-1]
     edges_um = np.concatenate([[lower_um], inner, [upper_um]])
-    return np.round(mids_um * 1000.0, 1), np.round(edges_um * 1000.0, 1), under_range
+    mids_nm = np.round(mids_um * 1000.0, 1)
+    edges_nm = np.round(edges_um * 1000.0, 1)
+    if under_range:
+        # Override the catch-all's geometry with TSI's, *after* the edges are
+        # built: edges come from the midpoints between successive mids, so
+        # feeding 300 nm in would drag the next edge down with it and wreck
+        # bin 1 as well. Only this bin's own two numbers change.
+        mids_nm[0] = _UNDER_RANGE_MID_NM
+        edges_nm[0] = _UNDER_RANGE_EDGE_NM
+    return mids_nm, edges_nm, under_range
 
 
 def load_aps_file(
@@ -143,8 +164,13 @@ def load_aps_file(
             the first sample. A *correlated* measurement takes roughly
             :data:`APS_CORRELATED_TIME_SCALE` (1.095) × the nominal sample time
             and the instrument does not account for it, so its timestamps run
-            progressively early; pass that constant to correct it. Left off by
-            default, since it moves every timestamp.
+            progressively early. Left unset, a correlated file is corrected by
+            that factor and an aerodynamic-only one is not.
+
+            An aerodynamic-only *export* of a correlated *collection* is
+            indistinguishable from an ordinary one — nothing in the header says
+            which it was — so pass :data:`APS_CORRELATED_TIME_SCALE` explicitly
+            for those. ``time_scale=1.0`` turns the correction off.
 
     Returns:
         Aerosol2D | Aerosol3d: The aerodynamic distribution (dN, cm⁻³). A
@@ -224,9 +250,11 @@ def load_aps_file(
         format="%m/%d/%y %H:%M:%S",
         errors="coerce",
     )
-    if time_scale is not None and dt.notna().any():
+    scale = APS_CORRELATED_TIME_SCALE if time_scale is None else float(time_scale)
+    if scale != 1.0 and (time_scale is not None or is_correlated) and dt.notna().any():
         t0 = dt[dt.notna()].iloc[0]
-        dt = t0 + (dt - t0) * float(time_scale)
+        dt = t0 + (dt - t0) * scale
+        meta["time_scale"] = scale
 
     if not is_correlated:
         aero_block.columns = [str(m) for m in bin_mids]
@@ -329,6 +357,9 @@ def _build_aero_2d(
             "sample_file": sample_file,
             "stokes_correction": str(meta.get("Stokes Correction", "")).strip(),
             "sample_time_s": float(meta.get("Sample Time", 0) or 0),
+            # The time-base stretch actually applied, or None when the file was
+            # left on its own clock.
+            "time_scale": meta.get("time_scale"),
             # Index of the leading under-range ("<x") catch-all bin, or None.
             "under_range_bin": 0 if under_range else None,
             # Nothing in the file states the weighting reliably, so record

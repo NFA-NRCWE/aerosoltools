@@ -154,6 +154,28 @@ class SizeConversionMixin:
             )
         return np.diff(np.log10(be)).astype(np.float64)
 
+    @property
+    def _sized_bins(self) -> NDArray[np.bool_]:
+        """Per-bin mask: ``True`` where the bin has a *measured* size.
+
+        ``False`` for an under-range catch-all — the APS's leading ``"<x"``
+        column, whose width is set by the instrument's detection limit rather
+        than by its sizing, so the particles in it have no measured diameter.
+        Its counts are real and stay in the ``dN`` total, but nothing derived
+        from a diameter can honestly be computed for it: a mass, surface or
+        volume conversion, a PM fraction, a deposited fraction or a PSD would
+        all be leveraged off a nominal value nobody measured — and since mass
+        goes as D³, that leverage is large. Every such derivation therefore
+        skips it (GitHub #1); pass ``include_under_range=True`` where the
+        method offers it to put it back at the manufacturer's nominal size.
+        """
+        n = len(np.asarray(self.bin_mids, dtype=float))
+        mask = np.ones(n, dtype=bool)
+        idx = self._meta.get("under_range_bin")
+        if idx is not None and 0 <= int(idx) < n:
+            mask[int(idx)] = False
+        return mask
+
     def _emit(
         self,
         base_arr: NDArray[np.float64],
@@ -231,6 +253,18 @@ class SizeConversionMixin:
         else:
             arr_out = base_arr
             out._meta["dtype"] = dtype_base
+
+        # A conversion away from number is a size-resolved derivation, so an
+        # under-range bin cannot take part in it: blank rather than guess, and
+        # the recomputed total then excludes it too.
+        sized = self._sized_bins
+        if (
+            dtype_base != "dN"
+            and not sized.all()
+            and sized.shape[0] == base_arr.shape[1]
+        ):
+            base_arr = np.where(sized[None, :], base_arr, np.nan)
+            arr_out = np.where(sized[None, :], arr_out, np.nan)
 
         out._meta["unit"] = unit
         out._data[headers] = pd.DataFrame(

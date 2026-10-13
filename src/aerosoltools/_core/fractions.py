@@ -117,8 +117,14 @@ class FractionMixin:
             else:
                 dist = base_arr
 
-        # Bin midpoints in nm and EN 481/ISO 7708 fractions
+        # Bin midpoints in nm and EN 481/ISO 7708 fractions. An under-range
+        # catch-all has no measured diameter, so it cannot be placed in a size
+        # fraction at all -- drop it rather than place it at a nominal size
+        # (GitHub #1); its counts remain in the dN total.
         bin_mids = np.asarray(self.bin_mids, dtype=float)
+        sized = self._sized_bins
+        if not sized.all() and sized.shape[0] == dist.shape[1]:
+            dist = np.where(sized[None, :], dist, np.nan)
         pm_nm = upper * 1000.0
         Y = np.log(bin_mids / pm_nm) / (np.sqrt(2.0) * np.log(1.5))
         Frac_upper = 0.5 * (1.0 + np.vectorize(erf)(-Y))
@@ -389,6 +395,11 @@ class FractionMixin:
                 )
             else:
                 mass_arr = base_arr
+            # The under-range bin has no measured size, so it carries no
+            # defensible mass (GitHub #1).
+            sized = self._sized_bins
+            if not sized.all() and sized.shape[0] == mass_arr.shape[1]:
+                mass_arr = np.where(sized[None, :], mass_arr, np.nan)
             series = self._ensure_data_robustness(np.nansum(mass_arr, axis=1))
 
             aligned_extra["MASS"] = series

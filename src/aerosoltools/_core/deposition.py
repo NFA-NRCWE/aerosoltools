@@ -265,6 +265,11 @@ class LungDepositionMixin:
             _canonical_region(region),
             inhalable=inhalable,
         )
+        # A deposition fraction is read off the bin's diameter, so a bin with
+        # no measured size cannot have one (GitHub #1).
+        sized = work._sized_bins
+        if not sized.all() and sized.shape[0] == frac.shape[0]:
+            frac = np.where(sized, frac, np.nan)
         data = work.size_data
         return data.multiply(frac, axis="columns")
 
