@@ -104,6 +104,24 @@ same activity restriction — so what you see is what you calibrate on. Once
 applied, it appears in the **Calibration** group on the
 [Metadata](metadata.md) tab, where it can be toggled off or reset.
 
+## Calibrating across different quantities
+
+The two sides need not measure the same thing. Calibrating a DiSCmini's number
+concentration against an aethalometer's black carbon is a legitimate question —
+but the fitted gain is then a **conversion between two quantities**, not a
+correction of one instrument towards another.
+
+The *Calibrate instrument* dialog says so when the two dtypes differ, naming
+both, and ticks **Keep the original and save the result as a new parameter**.
+The calibrated values then arrive as a new column in `extra_data` and the
+measured parameter is left as it was — overwriting it would relabel its meaning
+without saying so. The option is available for a matching pair too; it is just
+not the default there, where overwriting is the point.
+
+Either way the calibration metadata records the relation the gain expresses —
+`Total_conc [cm⁻³] (dN) -> IR BCc [ng/m³] (dM)` — so an exported calibration
+says what it converts.
+
 ## Under the hood
 
 ```python

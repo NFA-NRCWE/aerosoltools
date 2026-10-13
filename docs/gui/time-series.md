@@ -83,7 +83,8 @@ The remaining buttons act on the task selected in the list:
     extraction was off". If they never overlap you still get the task, with no
     periods, so you can see that and delete it.
 
-  The tasks you combine are kept — removing them afterwards is up to you.
+  The tasks you combine are kept, unless you tick **Delete the combined
+  activities afterwards** — which saves removing a long list of them one by one.
 - **Copy all periods** — puts every task's periods on the clipboard as
   *Activity / Start / End* columns, ready to paste into Excel or a report.
 

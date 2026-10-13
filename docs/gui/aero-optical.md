@@ -11,7 +11,7 @@ you measured, not just how much.
 :width: 100%
 
 The time cursor (red) parked on a peak, and the correlated
-optical × aerodynamic distribution at that instant below.
+aerodynamic × optical distribution at that instant below.
 ```
 
 **Available for:** a **correlated APS** only — an
@@ -29,9 +29,14 @@ cursor**. Drag it to choose the moment shown below; the timestamp is printed
 above the lower panel.
 
 The **bottom panel** is a 3-D bar plot of the correlated distribution at that
-moment. One bar per (optical, aerodynamic) size-bin pair, with both its **height
+moment. One bar per (aerodynamic, optical) size-bin pair, with both its **height
 and its colour** showing concentration — so it reads like a surface while keeping
 the unequally sized bins visibly separate.
+
+**Aerodynamic diameter is the x-axis and optical the y-axis**, the same way round
+in the 3-D and the top-down view, so ticking Top-down moves the camera and
+nothing else. Both are logarithmic: the ticks are labelled in nm but spaced by
+log₁₀(D), and each bar's footprint is its bin's width in that space.
 
 Both diameter axes stay pinned to the instrument's full bin range, so the bars
 sit in the same place whichever moment you look at.
@@ -39,7 +44,7 @@ sit in the same place whichever moment you look at.
 ## Top-down
 
 Looks straight down the concentration axis, so the bars read as a plain
-optical × aerodynamic **heat map** — easier to compare between moments than a
+aerodynamic × optical **heat map** — easier to compare between moments than a
 3-D view, and the natural way to look for structure off the diagonal. Untick it
 and your own rotation comes back; the tab remembers wherever you left the
 camera.
@@ -59,7 +64,7 @@ What the colours — and the bar heights — are scaled to:
 
 ## Reading it
 
-Bars along the diagonal are particles whose optical and aerodynamic diameters
+Bars along the diagonal are particles whose aerodynamic and optical diameters
 agree — roughly spherical, with a density near the calibration assumption. Bars
 off the diagonal are the interesting ones: an aerodynamic diameter well above the
 optical one points to dense particles, and the reverse suggests low-density or

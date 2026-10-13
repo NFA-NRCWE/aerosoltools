@@ -262,18 +262,24 @@ def setup_psd(win, tab) -> None:
 
 
 def setup_overlay(win, tab) -> None:
-    """Put a second metric in slot 2 so both y-axes are in use.
+    """Build a two-axis overlay, since the pane now starts empty.
 
-    All three datasets are ticked by default, but they all default to metric
-    slot 1 (number concentration) on axis 1 — where the OPS, at tens per cm3
-    against the NanoScans' tens of thousands, flattens onto the baseline.
-    Adding mass concentration as a second metric is what the pane is for: a
-    different unit is placed on its own axis automatically.
+    Number concentration from both NanoScans and the OPS lands on axis 1; the
+    OPS's mass concentration is a different unit, so it is given axis 2
+    automatically — which is what the pane is for. (On one axis the OPS, at
+    tens per cm3 against the NanoScans' tens of thousands, flattens onto the
+    baseline.)
     """
-    combo = tab.metric_combos[1]
-    idx = combo.findText("Mass concentration")
-    if idx >= 0:
-        combo.setCurrentIndex(idx)
+    wanted = [(ds, "Number concentration") for ds in win.project.datasets]
+    ops = next((d for d in win.project.datasets if "OPS" in d.instrument), None)
+    if ops is not None:
+        wanted.append((ops, "Mass concentration"))
+    for ds, metric in wanted:
+        spec = {"ds_id": ds.id, "metric": metric, "axis": 1, "on": True}
+        if tab._series_for(ds, metric) is None:
+            continue
+        spec["axis"] = tab._auto_axis(spec)
+        tab.series.append(spec)
     tab.refresh()
 
 

@@ -1,9 +1,12 @@
 # Overlay
 
-Several datasets on one time axis — and, if you want, up to three different
+Several datasets on one time axis — and, if you want, several different
 quantities at once, each on its own y-axis. This is how you check whether two
 instruments saw the same event, and how you plot quantities whose magnitudes have
 nothing in common.
+
+The tab **starts empty**. You add one variable at a time, so a project with five
+instruments does not open with every channel drawn at once.
 
 ```{figure} ../_static/gui/tab-overlay.png
 :alt: The Overlay tab with number concentration on the left axis and mass concentration on the right, for three datasets
@@ -21,33 +24,58 @@ Two visual codes, used consistently:
 
 - **Colour identifies the dataset** — the same colour it has in the sidebar and
   in every other plot. Change it with **Colour…** in the sidebar.
-- **Line style identifies the metric slot** — solid for M1, dash-dot for M2,
-  dotted for M3.
+- **Line style separates one dataset's own variables** — solid, dashed, dash-dot,
+  dotted, in the order you added them. Colour already says which dataset a curve
+  belongs to, so the style only has to tell that dataset's series apart.
 
-So one dataset shown with two metrics appears twice in its own colour, in two
-different styles.
+## Adding variables
 
-## Metric slots and axes
-
-**M1**, **M2** and **M3** are three independent metric slots. Each can be:
+**Add variable…** asks for a dataset, then one of *its* parameters:
 
 - a particle size-distribution total — **Number**, **Mass**, **Surface area** or
   **Volume concentration**;
-- a **named measurement**, such as a black-carbon or gas channel, listed under its
-  own name;
-- an instrument-specific extra channel, grouped under its instrument;
-- or **— none —** to leave the slot unused.
+- a **named measurement**, such as a black-carbon or gas channel;
+- an instrument channel, or one of its extras;
+- an individual **size bin**, for a size-resolved dataset.
 
-The **→** box next to each slot assigns it to a y-axis: 1 = left, 2 = right, 3 =
-second right. Metrics with **different units are never put on the same axis** — if
-you ask for that, the metric is moved to a free or compatible axis automatically.
+Each variable belongs to one dataset, so two instruments need not show the same
+quantity, and one instrument can contribute several — its total concentration
+and one of its bins, say.
 
-This is the whole point of the tab. Number concentration in cm⁻³ and mass
-concentration in µg/m³ differ by orders of magnitude; on one axis the smaller one
-flattens onto the baseline. On two axes both are readable, as in the screenshot
-above.
+## Axes
+
+The y-axes are assigned by **unit**, not by the order you add things. A new
+variable joins the first axis whose unit it matches; if none matches, it takes
+the next free axis (1 = left, 2 = right, 3 = second right).
+
+So an aethalometer's IR BCc lands on the same axis as mass-converted OPS data,
+because both are µg/m³ — while a number concentration in cm⁻³ gets an axis of
+its own. That is the whole point of the tab: on one axis the smaller quantity
+flattens onto the baseline.
+
+The **→** box on each variable overrides the choice when you want something
+else. **Remove variable** takes the selected one off the plot, and if that
+empties an axis the ones after it move up — remove the only series on axis 1 and
+axis 2 becomes axis 1.
 
 Each axis has its own **min**, **max** and **log** controls.
+
+## The variable list
+
+The right-hand panel lists each dataset with its time shift, and the variables
+plotted from it underneath:
+
+| | Dataset / variable | Shift / axis |
+| --- | --- | --- |
+| ☑ | **Aethalometer** | `0:00:00` |
+| ☑ | IR BCc | →2 |
+| ☑ | **OPS** | `0:00:00` |
+| ☑ | 337.0 | →1 |
+| ☑ | Mass concentration | →2 |
+
+Unticking a variable hides it without removing it, so you can compare with and
+without a series. Unticking a *dataset* hides everything from it at once. The
+list is saved with the project.
 
 ## Normalize (0–1)
 
