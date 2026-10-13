@@ -27,6 +27,7 @@ import matplotlib  # noqa: E402
 
 matplotlib.use("Agg")
 
+import matplotlib.dates as mdates  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
@@ -287,3 +288,194 @@ def test_an_ordinary_fit_is_not_marked_at_its_bound(tab):
     rows, _unit = tab._table_rows()
     assert "start at bound" not in rows[0]["mode"]
     assert tab._results[0]["start_at_bound"] is False
+
+
+def test_the_region_edges_are_draggable(tab):
+    """Region start and end are handles too (GitHub #30)."""
+    start, end = tab._selected_spec()["window"]
+    assert tab._rstart_line is not None and tab._rend_line is not None
+
+    # Grab the end edge away from the start-level segment, which owns the left.
+    tab._grab_handle(
+        _Event(
+            x=tab._x_pixels(end), y=tab._line_y_pixels(tab._bg_line) - 60, inaxes=tab.ax
+        )
+    )
+    assert tab._dragging == "rend"
+
+    moved = end - (end - start) * 0.25
+    ev = _Event(inaxes=tab.ax, xdata=mdates.date2num(moved))
+    tab._on_motion(ev)
+    tab._on_release(ev)
+
+    new_start, new_end = tab._selected_spec()["window"]
+    assert new_start == start
+    assert new_end < end
+    assert tab._results[0] is not None  # refitted on the new window
+
+
+def test_a_region_edge_cannot_be_dragged_past_its_partner(tab):
+    start, end = tab._selected_spec()["window"]
+    tab._grab_handle(
+        _Event(
+            x=tab._x_pixels(end), y=tab._line_y_pixels(tab._bg_line) - 60, inaxes=tab.ax
+        )
+    )
+    ev = _Event(inaxes=tab.ax, xdata=mdates.date2num(start))
+    tab._on_motion(ev)
+    tab._on_release(ev)
+
+    # Too short to fit: the window is left as it was.
+    assert tab._selected_spec()["window"] == (start, end)
+
+
+def test_the_start_level_still_wins_at_the_region_start(tab):
+    """The edge handle must not steal clicks meant for the level segment."""
+    line = tab._start_line
+    tab._grab_handle(
+        _Event(
+            x=tab._x_pixels(line.get_xdata()[0]) + 5,
+            y=tab._line_y_pixels(line),
+            inaxes=tab.ax,
+        )
+    )
+    assert tab._dragging == "start"
+
+
+def test_per_bin_adds_a_sum_row_with_no_rate_columns(tab):
+    """The sum of the bin fits gets its own row (GitHub #30)."""
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+    rows, _unit = tab._table_rows()
+
+    bin_rows = [r for r in rows if r["fit"].endswith("·bin")]
+    sums = [r for r in rows if r["fit"].endswith("·sum")]
+    assert bin_rows and len(sums) == 1
+    row = sums[0]
+
+    # Filled: the quantities that survive summing.
+    for key in ("metric", "rstart", "rend", "t0", "tp", "n", "r2", "dr2"):
+        assert row[key], key
+    for key in ("bg", "start", "xi", "peak", "emis"):
+        assert row[key], key
+    # Blank: every loss-kinetics quantity, since the sum of exponentials with
+    # different rate constants is not itself an exponential.
+    for key in ("rate", "loss", "half", "zeroth", "second", "wall"):
+        assert row[key] == "", key
+
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+
+
+def test_the_sum_rows_r2_is_measured_against_the_total(tab):
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+
+    spec = tab._specs()[0]
+    summary = tab._bin_sum_result(0, spec)
+    included = tab._included_bins(0)
+    assert len(included) > 1
+
+    series = tab._window_series(spec)
+    t_s = (series.index - spec["window"][0]).total_seconds().to_numpy(dtype=float)
+    modelled = tab._sum_bin_curves(included, t_s)
+    assert summary["r_squared"] == pytest.approx(
+        _r2_check(series.to_numpy(dtype=float), modelled), rel=1e-9
+    )
+    # It is its own number, not the total_conc fit's.
+    assert summary["r_squared"] != pytest.approx(tab._results[0]["r_squared"])
+
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+
+
+def _r2_check(measured, modelled):
+    ok = np.isfinite(measured) & np.isfinite(modelled)
+    resid = measured[ok] - modelled[ok]
+    total = measured[ok] - np.nanmean(measured[ok])
+    return 1.0 - np.sum(resid**2) / np.sum(total**2)
+
+
+def test_per_bin_draws_the_summed_curve(tab):
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+    tab._draw()
+
+    labels = [ln.get_label() for ln in tab.ax.get_lines()]
+    assert "sum of bin fits" in labels
+    assert "total_conc fit" in labels  # kept for comparison
+
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+    tab._draw()
+    assert "sum of bin fits" not in [ln.get_label() for ln in tab.ax.get_lines()]
+
+
+def test_per_bin_fits_inherit_the_totals_timing(tab):
+    """One emission event starts and stops once, whatever size it made."""
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+
+    total = tab._results[0]
+    for res in tab._included_bins(0):
+        assert res["emission_start_s"] == pytest.approx(total["emission_start_s"])
+        assert res["peak_time_s"] == pytest.approx(total["peak_time_s"])
+
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+
+
+def test_a_bin_can_be_picked_and_adjusted_without_moving_the_others(tab):
+    """Per-bin manual adjustment at the metric handle (GitHub #30)."""
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+    assert tab.bin_pick.isEnabled()
+    assert tab.bin_pick.itemText(0) == "Total"
+    assert tab.bin_pick.count() > 2
+
+    spec = tab._specs()[0]
+    assert tab._active_bin() is None
+    assert tab._result_selected() is spec["_result"]  # Total by default
+
+    tab.bin_pick.setCurrentIndex(3)
+    header = tab._active_bin()
+    assert header is not None
+    bin_res = tab._active_result(spec)
+    assert bin_res is not None and bin_res is not spec["_result"]
+
+    before = [r["background"] for _m, r, _e in tab._bin_results[0] if r]
+    wanted = bin_res["background"] * 1.5
+    tab._active_overrides(spec)["background"] = wanted
+    tab._set_optimized(spec, False)
+    tab._recompute_one(0)
+
+    # The picked bin takes the typed value exactly...
+    assert tab._active_result(spec)["background"] == pytest.approx(wanted, rel=1e-6)
+    # ... and it is the only one that moved.
+    after = [r["background"] for _m, r, _e in tab._bin_results[0] if r]
+    moved = sum(1 for a, b in zip(before, after) if not np.isclose(a, b))
+    assert moved == 1
+    # The total fit is untouched and still optimised.
+    assert spec["optimized"] is True
+
+    tab.bin_pick.setCurrentIndex(0)
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+
+
+def test_the_picked_bins_own_trace_is_plotted(tab):
+    tab.per_bin.setChecked(True)
+    tab._recompute_all()
+    tab.bin_pick.setCurrentIndex(2)
+    tab._draw()
+
+    header = tab._active_bin()
+    labels = [ln.get_label() for ln in tab.ax.get_lines()]
+    assert f"{header} nm" in labels
+    # A summed curve over a single-bin trace would be meaningless.
+    assert "sum of bin fits" not in labels
+
+    tab.bin_pick.setCurrentIndex(0)
+    tab.per_bin.setChecked(False)
+    tab._recompute_all()
+    tab._draw()
