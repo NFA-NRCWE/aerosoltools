@@ -310,13 +310,16 @@ def user_activities(obj: Aerosol1D) -> List[str]:
     return [a for a in obj.activities if a != "All data"]
 
 
-def shade_activities(ax, obj: Aerosol1D, include_all_data: bool = False) -> None:
+def shade_activities(
+    ax, obj: Aerosol1D, include_all_data: bool = False, colors: dict | None = None
+) -> None:
     """Shade each activity period on ``ax`` as a translucent vertical span.
 
     Thin wrapper over :func:`aerosoltools._core._shading.shade_activities` so the
-    interactive view matches the library's own plots exactly (same colormap,
+    interactive view matches the library's own plots exactly (same palette,
     alpha and per-activity colours). Uses the GUI's draw order (behind the data)
-    and compact legend.
+    and compact legend. ``colors`` passes the project's pinned activity colours
+    through as overrides.
 
     Each span is **clamped to the object's own data range** before drawing: an
     activity may be scoped to several datasets and so extend past *this* one's
@@ -330,7 +333,12 @@ def shade_activities(ax, obj: Aerosol1D, include_all_data: bool = False) -> None
         periods, True, include_all_data=include_all_data
     )
     _shading.shade_activities(
-        ax, periods, selected, zorder=1, legend_kw={"loc": "upper right", "fontsize": 8}
+        ax,
+        periods,
+        selected,
+        zorder=1,
+        legend_kw={"loc": "upper right", "fontsize": 8},
+        colors=colors,
     )
 
 

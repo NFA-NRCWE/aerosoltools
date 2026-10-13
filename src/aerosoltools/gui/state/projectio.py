@@ -207,6 +207,10 @@ def save_project(project: Project, folder: str, theme: str = "dark") -> None:
             )
             for name in project.activities
         },
+        # Colours the user pinned to individual activities. Only the ones that
+        # were actually picked; the rest come from the shared palette, so an
+        # older project simply has no entry and keeps the palette colours.
+        "activity_colors": dict(getattr(project, "activity_colors", {})),
         # Cached Summary-tab results (table + inputs + staleness signature),
         # serialized from the typed SummaryCacheEntry objects.
         "summary_state": _summary_state_payload(project),
@@ -346,6 +350,12 @@ def load_project(folder: str) -> tuple[Project, str]:
                 if isinstance(i, int) and 0 <= i < len(project.datasets)
             }
             project.activity_scopes[name] = ids
+
+    project.activity_colors = {
+        str(name): str(color)
+        for name, color in (manifest.get("activity_colors", {}) or {}).items()
+        if name in project.activities and color
+    }
 
     # Restore the active dataset, then re-project the activities so every
     # object's masks are guaranteed consistent with the saved registry + scopes.

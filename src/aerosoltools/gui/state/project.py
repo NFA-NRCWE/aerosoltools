@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import itertools
 import os
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
@@ -46,6 +46,37 @@ DEFAULT_PALETTE = [
     "#bcbd22",
     "#17becf",
 ]
+
+
+def _merge_periods(periods: List[Period]) -> List[Period]:
+    """Sort periods and merge any that overlap or touch."""
+    ordered = sorted(
+        ((pd.Timestamp(s), pd.Timestamp(e)) for s, e in periods), key=lambda p: p[0]
+    )
+    merged: List[Period] = []
+    for start, end in ordered:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _intersect_periods(groups: List[List[Period]]) -> List[Period]:
+    """Periods covered by *every* group (each group merged first)."""
+    current = _merge_periods(groups[0])
+    for group in groups[1:]:
+        other = _merge_periods(group)
+        overlaps: List[Period] = []
+        for a_start, a_end in current:
+            for b_start, b_end in other:
+                start, end = max(a_start, b_start), min(a_end, b_end)
+                if start < end:
+                    overlaps.append((start, end))
+        current = overlaps
+        if not current:
+            break
+    return current
 
 
 def shade_of(base: Optional[str], k: int, n: int) -> str:
@@ -208,6 +239,14 @@ class Project:
         # projected onto its listed datasets, so marking a task on one instrument
         # need not force it onto instruments that have no data in that span.
         self.activity_scopes: Dict[str, Optional[Set[int]]] = {}
+        # name -> an explicit colour the user picked for that task, as "#rrggbb".
+        # Only the tasks the user actually chose a colour for appear here; the
+        # rest take the next free colour from the shared palette (see
+        # aerosoltools._core._shading.activity_colors). Passed to every plot as
+        # the ``activity_colors`` override, so a task looks the same everywhere.
+        # (Dataset.activity_colors is a different thing: a per-*dataset* curve
+        # colour used only by the PSD-comparison pane.)
+        self.activity_colors: Dict[str, str] = {}
         # Cached Summary-tab results so reopening a project shows the computed
         # values (and the STEL/OEL/window inputs) directly, without recomputing.
         # ``cache`` is keyed by summary kind; each value is a typed
@@ -372,10 +411,64 @@ class Project:
             self._project_activity(ds, name, periods)
             ds.psd_fits.pop(name, None)
 
+    def set_activity_color(self, name: str, color: Optional[str]) -> None:
+        """Pin a task's plot colour, or clear it back to the palette."""
+        if color:
+            self.activity_colors[name] = str(color)
+        else:
+            self.activity_colors.pop(name, None)
+
+    def combine_activities(
+        self, names: Sequence[str], new_name: str, mode: str = "union"
+    ) -> List[Period]:
+        """Create a task from the periods of two or more existing ones.
+
+        The originals are kept — they are the user's to delete afterwards.
+
+        Args:
+            names: Tasks to combine (at least two).
+            new_name: Name of the task to create; must be free.
+            mode: ``"union"`` — every moment covered by *any* of them, with
+                touching or overlapping periods merged; ``"intersection"`` —
+                only the moments covered by *all* of them.
+
+        Returns:
+            The combined period list (empty for an intersection that never
+            overlaps — the task is still created, so it is visible and can be
+            deleted).
+
+        Raises:
+            ValueError: If fewer than two known tasks are named, ``new_name`` is
+                already in use, or ``mode`` is not one of the two.
+        """
+        if mode not in ("union", "intersection"):
+            raise ValueError(f"Unknown combine mode {mode!r}.")
+        known = [n for n in names if n in self.activities]
+        if len(known) < 2:
+            raise ValueError("Pick at least two existing activities to combine.")
+        if new_name in self.activities:
+            raise ValueError(f"A task named {new_name!r} already exists.")
+
+        spans = [self.activities[n] for n in known]
+        combined = _merge_periods(
+            [p for group in spans for p in group]
+            if mode == "union"
+            else _intersect_periods(spans)
+        )
+        # The combined task covers whatever its sources covered, so it applies
+        # wherever any of them did; a source scoped to "all datasets" wins.
+        scopes = [self.activity_scopes.get(n) for n in known]
+        scope: Optional[Set[int]] = None
+        if all(sc is not None for sc in scopes):
+            scope = set().union(*scopes)
+        self.set_activity_periods(new_name, combined, scope=scope)
+        return combined
+
     def delete_activity(self, name: str) -> None:
         """Remove a task from the registry, every dataset, and its PSD fits."""
         self.activities.pop(name, None)
         self.activity_scopes.pop(name, None)
+        self.activity_colors.pop(name, None)
         for ds in self.datasets:
             helpers.delete_activity(ds.obj, name)
             ds.psd_fits.pop(name, None)
@@ -400,6 +493,8 @@ class Project:
         self.activities[new_name] = self.activities.pop(old_name)
         if old_name in self.activity_scopes:
             self.activity_scopes[new_name] = self.activity_scopes.pop(old_name)
+        if old_name in self.activity_colors:
+            self.activity_colors[new_name] = self.activity_colors.pop(old_name)
         for ds in self.datasets:
             helpers.rename_activity(ds.obj, old_name, new_name)
             if old_name in ds.psd_fits:

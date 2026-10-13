@@ -719,7 +719,14 @@ class OverlayTab(_PlotTab):
         if self.show_acts.isChecked():
             periods = self.main.project.activities
             selected = _shading.resolve_activities(periods, True)
-            _shading.shade_activities(ax, periods, selected, zorder=1, legend=False)
+            _shading.shade_activities(
+                ax,
+                periods,
+                selected,
+                zorder=1,
+                legend=False,
+                colors=self.main.project.activity_colors,
+            )
 
         # Threshold / exposure-limit lines on the primary axis (their legend
         # entries go into the grouped legend), fraction-checked against every

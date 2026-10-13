@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import matplotlib.colors as mcolors
 import matplotlib.dates as mdates
 import pandas as pd
 from matplotlib.widgets import SpanSelector
 
+from ..._core import _shading
 from ..logic import exposure_limits, helpers
 from ..logic import periods as period_text
-from ..qt import QtCore, QtWidgets
+from ..qt import QtCore, QtGui, QtWidgets
 from ..view.widgets import ThresholdControls
 from ._base import _PlotTab
 
@@ -184,6 +186,87 @@ class ActivityEditorDialog(QtWidgets.QDialog):
             if end > start:
                 out.append((start, end))
         return out
+
+
+def _color_icon(hex_color: str, size: int = 12) -> "QtGui.QIcon":
+    """A small filled square in ``hex_color``, for the activities list."""
+    pix = QtGui.QPixmap(size, size)
+    pix.fill(QtGui.QColor(hex_color))
+    return QtGui.QIcon(pix)
+
+
+class CombineActivitiesDialog(QtWidgets.QDialog):
+    """Build one activity out of two or more existing ones.
+
+    The originals are always kept — deleting them afterwards is the user's call
+    (GitHub #37).
+    """
+
+    def __init__(self, parent, names):
+        """Build the activity checklist, the union/intersection choice and name.
+
+        Args:
+            parent: Parent widget.
+            names: The project's user activity names.
+        """
+        super().__init__(parent)
+        self.setWindowTitle("Combine activities")
+        self.resize(380, 420)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.addWidget(QtWidgets.QLabel("Combine these activities:"))
+
+        self.list = QtWidgets.QListWidget()
+        for name in names:
+            item = QtWidgets.QListWidgetItem(name)
+            item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+            item.setCheckState(QtCore.Qt.Unchecked)
+            self.list.addItem(item)
+        self.list.itemChanged.connect(lambda _item: self._suggest_name())
+        layout.addWidget(self.list, stretch=1)
+
+        self.mode = QtWidgets.QComboBox()
+        self.mode.addItem("Union — every period of any of them", "union")
+        self.mode.addItem("Intersection — only where they overlap", "intersection")
+        self.mode.setToolTip(
+            "Union merges overlapping periods into one.\n"
+            "Intersection keeps only the time all the chosen activities cover — "
+            "'sanding *while* extraction was off' — and is empty if they never "
+            "overlap."
+        )
+        layout.addWidget(self.mode)
+
+        self.name = QtWidgets.QLineEdit()
+        self.name.setPlaceholderText("Name for the combined activity")
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(QtWidgets.QLabel("New name:"))
+        row.addWidget(self.name, stretch=1)
+        layout.addLayout(row)
+
+        layout.addWidget(
+            QtWidgets.QLabel("The activities you combine are kept as they are.")
+        )
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _suggest_name(self) -> None:
+        """Offer 'A + B' as the name until the user types one of their own."""
+        if self.name.isModified():
+            return
+        chosen = self.selected()
+        self.name.setText(" + ".join(chosen) if len(chosen) >= 2 else "")
+
+    def selected(self) -> list:
+        """Names of the ticked activities, in list order."""
+        return [
+            self.list.item(r).text()
+            for r in range(self.list.count())
+            if self.list.item(r).checkState() == QtCore.Qt.Checked
+        ]
 
 
 class ActivityScopeDialog(QtWidgets.QDialog):
@@ -411,6 +494,20 @@ class TimeSeriesTab(_PlotTab):
         self.rename_btn.clicked.connect(self._rename_selected)
         self.del_btn = QtWidgets.QPushButton("Delete selected activity")
         self.del_btn.clicked.connect(self._delete_selected)
+        self.color_btn = QtWidgets.QPushButton("Colour selected activity…")
+        self.color_btn.setToolTip(
+            "Pick the colour this activity is shaded with, everywhere it is "
+            "plotted. Without a pick it takes the next free colour from the "
+            "shared palette. Saved with the project."
+        )
+        self.color_btn.clicked.connect(self._color_selected)
+        self.combine_btn = QtWidgets.QPushButton("Combine activities…")
+        self.combine_btn.setToolTip(
+            "Build a new activity from two or more existing ones — every period "
+            "of any of them (union), or only where they overlap (intersection). "
+            "The originals are kept."
+        )
+        self.combine_btn.clicked.connect(self._combine_activities)
         self.copy_all_btn = QtWidgets.QPushButton("Copy all periods")
         self.copy_all_btn.setToolTip(
             "Copy every activity's periods to the clipboard as Activity / Start / "
@@ -434,6 +531,8 @@ class TimeSeriesTab(_PlotTab):
         side.addWidget(self.edit_btn)
         side.addWidget(self.rename_btn)
         side.addWidget(self.del_btn)
+        side.addWidget(self.color_btn)
+        side.addWidget(self.combine_btn)
         side.addWidget(self.copy_all_btn)
         hint = QtWidgets.QLabel(
             "Tip: click 'Mark activities', then drag across the plot to add a "
@@ -600,6 +699,59 @@ class TimeSeriesTab(_PlotTab):
         self.main.project.delete_activity(name)
         self.main.refresh_all(reset_view=False)
 
+    def _color_selected(self) -> None:
+        """Pin (or clear) the selected activity's shading colour."""
+        name = self._selected_activity()
+        if not name:
+            return
+        proj = self.main.project
+        current = proj.activity_colors.get(name) or mcolors.to_hex(
+            _shading.activity_colors(proj.activities).get(name, "#888888")
+        )
+        chosen = QtWidgets.QColorDialog.getColor(
+            QtGui.QColor(current), self, f"Colour for {name}"
+        )
+        if not chosen.isValid():
+            return
+        proj.set_activity_color(name, chosen.name())
+        self._sync_activities()
+        self.main.refresh_all()
+
+    def _combine_activities(self) -> None:
+        """Create a new activity from the union/intersection of existing ones."""
+        proj = self.main.project
+        names = proj.user_activities()
+        if len(names) < 2:
+            QtWidgets.QMessageBox.information(
+                self, "Combine activities", "Mark at least two activities first."
+            )
+            return
+        dlg = CombineActivitiesDialog(self, names)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        new_name = dlg.name.text().strip()
+        if not new_name:
+            QtWidgets.QMessageBox.warning(
+                self, "Combine activities", "Give the combined activity a name."
+            )
+            return
+        try:
+            periods = proj.combine_activities(
+                dlg.selected(), new_name, dlg.mode.currentData()
+            )
+        except ValueError as exc:
+            QtWidgets.QMessageBox.warning(self, "Combine activities", str(exc))
+            return
+        if not periods:
+            QtWidgets.QMessageBox.information(
+                self,
+                "Combine activities",
+                f"'{new_name}' was created but covers no time — the chosen "
+                "activities never overlap.",
+            )
+        self._sync_activities()
+        self.main.refresh_all()
+
     def _rename_selected(self) -> None:
         """Prompt for a new name and rename the selected activity/task."""
         old_name = self._selected_activity()
@@ -756,6 +908,7 @@ class TimeSeriesTab(_PlotTab):
         """
         proj = self.main.project
         selected = self._selected_activity()
+        colors = _shading.activity_colors(proj.activities, proj.activity_colors)
         self.act_list.clear()
         for name in proj.user_activities():
             scope = proj.activity_scope(name)
@@ -766,6 +919,10 @@ class TimeSeriesTab(_PlotTab):
                 suffix = ", ".join(labels) if labels else "no datasets"
             item = QtWidgets.QListWidgetItem(f"{name}  —  {suffix}")
             item.setData(QtCore.Qt.UserRole, name)
+            # A colour swatch, so the list reads against the shaded plot.
+            swatch = colors.get(name)
+            if swatch is not None:
+                item.setIcon(_color_icon(mcolors.to_hex(swatch)))
             self.act_list.addItem(item)
             if name == selected:
                 item.setSelected(True)
@@ -831,7 +988,9 @@ class TimeSeriesTab(_PlotTab):
         if self.log_y.isChecked():
             ax.set_yscale("log")
         if self.show_acts.isChecked():
-            helpers.shade_activities(ax, self.obj)
+            helpers.shade_activities(
+                ax, self.obj, colors=self.main.project.activity_colors
+            )
         # Threshold / exposure-limit lines drawn last so they sit on top of the
         # data and shading; linked limits are converted to this series' unit
         # and checked against its size fraction.

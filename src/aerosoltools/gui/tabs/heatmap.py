@@ -151,6 +151,7 @@ class HeatmapTab(_PlotTab):
             ax1=ax1,
             ax2=ax2,
             mark_activities=self.show_acts.isChecked(),
+            activity_colors=self.main.project.activity_colors,
         )
         # Optionally log-scale the top total-concentration panel's y-axis so
         # several decades of concentration are visible (the heatmap's own size
