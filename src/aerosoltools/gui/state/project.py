@@ -260,6 +260,11 @@ class Project:
         # (not the tab) so the line survives tab rebuilds and is saved with the
         # project. See gui/widgets.ThresholdControls and projectio.py.
         self.plot_thresholds: Dict[str, dict] = {}
+        # The Overlay tab's plotted variables, one dict per series:
+        # ``{"ds_id", "metric", "axis", "on"}``. Held on the project (not the
+        # tab) so the plot survives a tab rebuild and is saved with the project
+        # — the tab starts empty and is built up by hand (GitHub #39).
+        self.overlay_series: List[dict] = []
 
     # -- dataset access ----------------------------------------------------
     @property
@@ -311,6 +316,10 @@ class Project:
         if ds is None:
             return
         self.datasets.remove(ds)
+        # ... and from the Overlay plot, whose series name datasets by id.
+        self.overlay_series = [
+            sp for sp in self.overlay_series if sp.get("ds_id") != ds_id
+        ]
         # Drop the removed dataset from every explicit activity scope so a stale
         # id can never keep an activity "assigned" to a dataset that is gone.
         for ids in self.activity_scopes.values():

@@ -214,6 +214,18 @@ def save_project(project: Project, folder: str, theme: str = "dark") -> None:
         # Cached Summary-tab results (table + inputs + staleness signature),
         # serialized from the typed SummaryCacheEntry objects.
         "summary_state": _summary_state_payload(project),
+        # The Overlay tab's plotted variables. Datasets are stored by *index*
+        # (ids are per-session), as the activity scopes are.
+        "overlay_series": [
+            {
+                "dataset": project.index_of(sp["ds_id"]),
+                "metric": sp["metric"],
+                "axis": int(sp.get("axis", 1)),
+                "on": bool(sp.get("on", True)),
+            }
+            for sp in getattr(project, "overlay_series", [])
+            if project.index_of(sp["ds_id"]) >= 0
+        ],
         # Per-plot concentration-threshold (OEL) overlays, keyed by tab tag.
         "plot_thresholds": getattr(project, "plot_thresholds", {}),
         "datasets": [],
@@ -350,6 +362,19 @@ def load_project(folder: str) -> tuple[Project, str]:
                 if isinstance(i, int) and 0 <= i < len(project.datasets)
             }
             project.activity_scopes[name] = ids
+
+    project.overlay_series = [
+        {
+            "ds_id": project.datasets[entry["dataset"]].id,
+            "metric": str(entry.get("metric", "")),
+            "axis": int(entry.get("axis", 1) or 1),
+            "on": bool(entry.get("on", True)),
+        }
+        for entry in (manifest.get("overlay_series", []) or [])
+        if isinstance(entry.get("dataset"), int)
+        and 0 <= entry["dataset"] < len(project.datasets)
+        and entry.get("metric")
+    ]
 
     project.activity_colors = {
         str(name): str(color)

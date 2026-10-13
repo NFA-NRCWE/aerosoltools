@@ -25,14 +25,11 @@ from ..view.widgets import ThresholdControls, WheelLineEdit
 from . import _autoscale
 from ._base import _active_color_cycle, _PlotTab
 
-#: Line styles encoding which *metric slot* a series belongs to. Slot 1 (the
-#: primary, usually total concentration) is solid so a fast-oscillating,
-#: high-time-resolution series (e.g. a CPC) still reads clearly; the secondary
-#: slots use dash-dot / dotted, which stay distinguishable when zoomed out.
-_METRIC_STYLES = ["-", "-.", ":"]
-
-#: Sentinel shown in the metric pickers for an unused slot.
-_NONE = "— none —"
+#: Line styles separating one dataset's own variables. Colour already says which
+#: dataset a curve belongs to, so these only have to tell that dataset's series
+#: apart. The first is solid, so a fast-oscillating, high-time-resolution series
+#: (e.g. a CPC) reads clearly; the rest stay distinguishable when zoomed out.
+_METRIC_STYLES = ["-", "--", "-.", ":"]
 
 #: Words describing each axis by its drawing position (left, right, 2nd right).
 _POSITION_WORDS = ["Left axis", "Right axis", "2nd right axis"]
@@ -132,6 +129,68 @@ def _canon_unit(unit: str) -> str:
     return (unit or "").strip()
 
 
+class AddVariableDialog(QtWidgets.QDialog):
+    """Pick one dataset and one of its parameters to add to the Overlay plot."""
+
+    def __init__(self, parent, datasets, options_for):
+        """Build the dataset list and the parameter picker that follows it.
+
+        Args:
+            parent: Parent widget.
+            datasets: The project's datasets.
+            options_for: Callable returning ``(standard, groups)`` for a dataset.
+        """
+        super().__init__(parent)
+        self.setWindowTitle("Add variable")
+        self.resize(380, 180)
+        self._datasets = list(datasets)
+        self._options_for = options_for
+
+        layout = QtWidgets.QFormLayout(self)
+        self.dataset = QtWidgets.QComboBox()
+        for ds in self._datasets:
+            self.dataset.addItem(f"{ds.label}  ({ds.instrument})", ds.id)
+        self.dataset.currentIndexChanged.connect(self._sync_params)
+        layout.addRow("Dataset:", self.dataset)
+
+        self.parameter = QtWidgets.QComboBox()
+        self.parameter.setMinimumWidth(200)
+        layout.addRow("Parameter:", self.parameter)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+        self._sync_params()
+
+    def _current_dataset(self):
+        ds_id = self.dataset.currentData()
+        return next((d for d in self._datasets if d.id == ds_id), None)
+
+    def _sync_params(self, *_a) -> None:
+        """Repopulate the parameter picker for the chosen dataset."""
+        ds = self._current_dataset()
+        self.parameter.clear()
+        if ds is None:
+            return
+        standard, groups = self._options_for(ds)
+        for name in standard:
+            self.parameter.addItem(name)
+        for header, names in groups:
+            OverlayTab._add_header(self.parameter, f"── {header} ──")
+            for name in names:
+                self.parameter.addItem(name)
+
+    def choice(self):
+        """``(dataset, parameter)``; the parameter is empty for a header row."""
+        text = self.parameter.currentText()
+        if text.startswith("──"):
+            return None, ""
+        return self._current_dataset(), text
+
+
 class OverlayTab(_PlotTab):
     """Overlay up to three metrics over time for several datasets at once.
 
@@ -159,41 +218,18 @@ class OverlayTab(_PlotTab):
         """Build the overlay controls and the per-dataset include/shift table."""
         super().__init__(main, nrows=1)
 
-        # -- metric row (row 1): up to three narrow metric pickers, each with a
-        #    small target-axis selector, plus the concentration-basis selector.
-        self.metric_combos: list = []
-        self.axis_combos: list = []
-        for slot in range(3):
-            self.controls.addWidget(QtWidgets.QLabel(f"M{slot + 1}:"))
-            combo = QtWidgets.QComboBox()
-            # A small minimum keeps the controls row (and hence the middle pane)
-            # from claiming an excessive minimum width; it still expands to show
-            # the long option text when there is room.
-            combo.setMinimumWidth(80)
-            combo.setMaximumWidth(160)
-            combo.setToolTip(
-                "Metric for this slot (colour = dataset, line style = slot). "
-                "The Number/Mass/Surface area/Volume concentration options are "
-                "particle-size-distribution totals; named measurements (e.g. a "
-                "black-carbon or gas channel) "
-                "appear under their own name. Choose '— none —' to leave the slot "
-                "unused."
-            )
-            combo.currentIndexChanged.connect(self.refresh)
-            self.controls.addWidget(combo)
-            self.metric_combos.append(combo)
-            ax_combo = QtWidgets.QComboBox()
-            ax_combo.addItems(["→1", "→2", "→3"])
-            ax_combo.setCurrentIndex(slot)  # default M1→axis1, M2→axis2, M3→axis3
-            ax_combo.setToolTip(
-                "Which y-axis (1=left, 2=right, 3=2nd right). Metrics with "
-                "different units are never placed on the same axis — a conflict "
-                "is moved to a free/compatible axis automatically."
-            )
-            ax_combo.setMaximumWidth(48)
-            ax_combo.currentIndexChanged.connect(lambda *_: self._draw())
-            self.controls.addWidget(ax_combo)
-            self.axis_combos.append(ax_combo)
+        # -- controls row (row 1): the plot starts empty and is built up one
+        #    variable at a time, so a project with several instruments does not
+        #    open with every channel drawn at once (GitHub #39).
+        self.add_btn = QtWidgets.QPushButton("Add variable…")
+        self.add_btn.setToolTip(
+            "Add one parameter of one dataset to the plot: a size-distribution "
+            "total, a named measurement, an instrument channel, or an individual "
+            "size bin. It is placed on the first y-axis whose unit it matches, "
+            "or on the next free one."
+        )
+        self.add_btn.clicked.connect(self._add_variable)
+        self.controls.addWidget(self.add_btn)
 
         self.normalize = QtWidgets.QCheckBox("Normalize (0–1)")
         self.normalize.setToolTip(
@@ -254,13 +290,23 @@ class OverlayTab(_PlotTab):
         self.controls2.addWidget(self.threshold)
         self.controls2.addStretch(1)
 
-        # Side panel: per-dataset include + shift table, plus an apply button.
+        # Side panel: one row per dataset (with its time shift), and the
+        # variables plotted from it listed underneath (GitHub #39).
         self._building = False
         self._extra_axes: list = []  # secondary y-axes for further metrics
-        self.table = QtWidgets.QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["", "Dataset", "Shift"])
-        self.table.verticalHeader().setVisible(False)
+        self.table = QtWidgets.QTreeWidget()
+        self.table.setColumnCount(3)
+        self.table.setHeaderLabels(["", "Dataset / variable", "Shift / axis"])
+        self.table.setRootIsDecorated(False)
+        self.table.setIndentation(14)
         self.table.itemChanged.connect(self._on_item_changed)
+
+        self.remove_btn = QtWidgets.QPushButton("Remove variable")
+        self.remove_btn.setToolTip(
+            "Remove the selected variable from the plot. If that empties an "
+            "axis, the ones after it move up."
+        )
+        self.remove_btn.clicked.connect(self._remove_variable)
 
         self.apply_btn = QtWidgets.QPushButton("Apply shifts permanently")
         self.apply_btn.setObjectName("primary")
@@ -271,14 +317,16 @@ class OverlayTab(_PlotTab):
         self.apply_btn.clicked.connect(self._apply_shifts)
 
         side = QtWidgets.QVBoxLayout()
-        side.addWidget(QtWidgets.QLabel("Datasets to overlay:"))
+        side.addWidget(QtWidgets.QLabel("Datasets and plotted variables:"))
         side.addWidget(self.table, stretch=1)
+        side.addWidget(self.remove_btn)
         side.addWidget(self.apply_btn)
         hint = QtWidgets.QLabel(
-            "Tick datasets to overlay. Set 'Shift' (h:mm:ss) to slide a dataset "
-            "in time and line up peaks — click the field and scroll the mouse "
-            "wheel for a smooth ±1 s nudge (Ctrl = ±1 min). View only until you "
-            "apply permanently."
+            "Use 'Add variable…' to put a parameter on the plot. Untick one to "
+            "hide it; '→' picks its y-axis. Set 'Shift' (h:mm:ss) to slide a "
+            "dataset in time and line up peaks — click the field and scroll the "
+            "mouse wheel for a smooth ±1 s nudge (Ctrl = ±1 min). View only "
+            "until you apply permanently."
         )
         hint.setWordWrap(True)
         side.addWidget(hint)
@@ -293,9 +341,18 @@ class OverlayTab(_PlotTab):
 
         self.ax = self.figure.add_subplot(111)
         self.canvas.setToolTip(
-            "Colour identifies the dataset; line style identifies the metric "
-            "slot: solid = M1, dash-dot = M2, dotted = M3."
+            "Colour identifies the dataset; line style separates that dataset's "
+            "own variables when it contributes more than one."
         )
+
+    @property
+    def series(self) -> list:
+        """The plotted series, one dict per curve — owned by the project.
+
+        Kept there rather than on the tab so the plot survives a tab rebuild
+        (a dataset added or its class changed) and is saved with the project.
+        """
+        return self.main.project.overlay_series
 
     # -- data access -------------------------------------------------------
     @property
@@ -459,31 +516,7 @@ class OverlayTab(_PlotTab):
         ids = [d.id for d in self._datasets]
         return cycle[ids.index(ds.id) % len(cycle)]
 
-    # -- selectors sync ----------------------------------------------------
-    def _sync_metrics(self) -> None:
-        """Repopulate the three metric combos (grouped), preserving selections."""
-        standard, groups = self._metric_options()
-        for slot, combo in enumerate(self.metric_combos):
-            current = combo.currentText()
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem(_NONE)
-            for name in standard:
-                combo.addItem(name)
-            for header, names in groups:
-                self._add_header(combo, f"── {header} ──")
-                for name in names:
-                    combo.addItem(name)
-            idx = combo.findText(current)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-            elif slot == 0:
-                default = combo.findText(BASIS_QUANTITY["dN"])
-                combo.setCurrentIndex(default if default >= 0 else 0)
-            else:
-                combo.setCurrentIndex(0)  # — none —
-            combo.blockSignals(False)
-
+    # -- the plotted series ------------------------------------------------
     @staticmethod
     def _add_header(combo, text: str) -> None:
         """Add a non-selectable section header to a combo."""
@@ -492,35 +525,158 @@ class OverlayTab(_PlotTab):
         if item is not None:
             item.setEnabled(False)
 
-    def _active_metrics(self):
-        """Chosen ``(slot, metric, uaxis)`` triples for slots with a real metric."""
-        out = []
-        for slot, combo in enumerate(self.metric_combos):
-            metric = combo.currentText()
-            if not metric or metric == _NONE or metric.startswith("──"):
+    def _variable_options(self, ds):
+        """``(standard, groups)`` of everything plottable from one dataset.
+
+        Its size-distribution totals and named measurements, its own channels,
+        its instrument extras, and — for a size-resolved dataset — its
+        individual size bins.
+        """
+        obj = ds.obj
+        standard: list = []
+        meas = self._measurement_of(obj)
+        if meas:
+            standard.append(meas)
+        elif helpers.is_particle(obj):
+            standard.append(BASIS_QUANTITY["dN"])
+            if helpers.is_2d(obj):
+                standard += [BASIS_QUANTITY[b] for b in _TOTAL_BASES[1:]]
+        std, extra = helpers.grouped_columns(obj)
+        for _label, kind, name in std:
+            if kind != "total" and name not in standard:
+                standard.append(name)
+        groups = []
+        extras = [name for _label, _kind, name in extra]
+        if extras:
+            groups.append((f"Extra: {ds.instrument}", extras))
+        if helpers.is_2d(obj):
+            bins = [str(h) for h in getattr(obj, "_sizebin_headers", [])]
+            if bins:
+                groups.append(("Size bins (nm)", bins))
+        return standard, groups
+
+    def _series_unit_key(self, spec) -> str:
+        """Unit key of a series, for deciding which axis it can share."""
+        ds = self.main.project.get(spec["ds_id"])
+        if ds is None:
+            return ""
+        res = self._series_for(ds, spec["metric"])
+        return _unit_key(res[2]) if res else ""
+
+    def _auto_axis(self, spec) -> int:
+        """Pick the axis for a new series: matching unit first, else the next free.
+
+        Series with different units are never put on the same axis, so a number
+        concentration in cm⁻³ and a mass concentration in µg/m³ cannot flatten
+        each other onto one scale.
+        """
+        key = self._series_unit_key(spec)
+        used: dict = {}
+        for other in self.series:
+            used.setdefault(other["axis"], self._series_unit_key(other))
+        for axis in sorted(used):
+            if used[axis] == key:
+                return axis
+        for axis in (1, 2, 3):
+            if axis not in used:
+                return axis
+        return max(used) if used else 1
+
+    def _renumber_axes(self) -> None:
+        """Close any gap left by a removed series: axis 2 becomes 1, and so on."""
+        for new, old in enumerate(sorted({sp["axis"] for sp in self.series}), start=1):
+            if new == old:
                 continue
-            uaxis = self.axis_combos[slot].currentIndex() + 1
-            out.append((slot, metric, uaxis))
-        return out
+            for sp in self.series:
+                if sp["axis"] == old:
+                    sp["axis"] = new
+
+    def _prune_series(self) -> None:
+        """Drop series whose dataset is gone, then renumber."""
+        known = {d.id for d in self._datasets}
+        before = len(self.series)
+        self.main.project.overlay_series = [
+            sp for sp in self.series if sp["ds_id"] in known
+        ]
+        if len(self.series) != before:
+            self._renumber_axes()
+
+    def _active_metrics(self):
+        """``(index, metric, axis)`` for every shown series."""
+        return [
+            (i, sp["metric"], sp["axis"])
+            for i, sp in enumerate(self.series)
+            if sp.get("on", True)
+        ]
+
+    def _add_variable(self) -> None:
+        """Ask for a dataset and one of its parameters, and plot it."""
+        datasets = list(self._datasets)
+        if not datasets:
+            return
+        dlg = AddVariableDialog(self, datasets, self._variable_options)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return
+        ds, metric = dlg.choice()
+        if ds is None or not metric:
+            return
+        if any(sp["ds_id"] == ds.id and sp["metric"] == metric for sp in self.series):
+            QtWidgets.QMessageBox.information(
+                self,
+                "Add variable",
+                f"'{metric}' from {ds.label} is already on the plot.",
+            )
+            return
+        spec = {"ds_id": ds.id, "metric": metric, "axis": 1, "on": True}
+        if self._series_for(ds, metric) is None:
+            QtWidgets.QMessageBox.warning(
+                self,
+                "Add variable",
+                f"{ds.label} has no data for '{metric}'.",
+            )
+            return
+        spec["axis"] = self._auto_axis(spec)
+        self.series.append(spec)
+        self._sync_table()
+        self._draw()
+
+    def _remove_variable(self) -> None:
+        """Remove the selected series, then close the gap it leaves in the axes."""
+        item = self.table.currentItem()
+        index = item.data(0, QtCore.Qt.UserRole + 1) if item is not None else None
+        if index is None or not (0 <= index < len(self.series)):
+            QtWidgets.QMessageBox.information(
+                self, "Remove variable", "Select a variable in the list first."
+            )
+            return
+        self.series.pop(index)
+        self._renumber_axes()
+        self._sync_table()
+        self._draw()
+
+    def _on_series_axis(self, index: int, axis: int) -> None:
+        """A series' axis was overridden by hand."""
+        if self._building or not (0 <= index < len(self.series)):
+            return
+        self.series[index]["axis"] = axis
+        self._renumber_axes()
+        self._sync_table()
+        self._draw()
 
     def _sync_table(self) -> None:
-        """Rebuild the include/shift table from the datasets."""
+        """Rebuild the dataset rows and the variables listed under each."""
         self._building = True
         self.table.blockSignals(True)
-        self.table.setRowCount(0)
+        self.table.clear()
+        self.table.setHeaderLabels(["", "Dataset / variable", "Shift / axis"])
         for ds in self._datasets:
-            r = self.table.rowCount()
-            self.table.insertRow(r)
-            chk = QtWidgets.QTableWidgetItem()
-            chk.setFlags(QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsEnabled)
-            chk.setCheckState(
-                QtCore.Qt.Checked if ds.overlay_on else QtCore.Qt.Unchecked
+            row = QtWidgets.QTreeWidgetItem(self.table)
+            row.setFlags(QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsEnabled)
+            row.setCheckState(
+                0, QtCore.Qt.Checked if ds.overlay_on else QtCore.Qt.Unchecked
             )
-            chk.setData(QtCore.Qt.UserRole, ds.id)
-            self.table.setItem(r, 0, chk)
-            name = QtWidgets.QTableWidgetItem(ds.label)
-            name.setFlags(QtCore.Qt.ItemIsEnabled)
-            self.table.setItem(r, 1, name)
+            row.setData(0, QtCore.Qt.UserRole, ds.id)
+            row.setText(1, ds.label)
             edit = WheelLineEdit(_format_hms(ds.view_shift))
             edit.setFixedWidth(74)
             edit.setToolTip(
@@ -534,7 +690,38 @@ class OverlayTab(_PlotTab):
                     d, e, direction, coarse
                 )
             )
-            self.table.setCellWidget(r, 2, edit)
+            self.table.setItemWidget(row, 2, edit)
+
+            for index, spec in enumerate(self.series):
+                if spec["ds_id"] != ds.id:
+                    continue
+                child = QtWidgets.QTreeWidgetItem(row)
+                child.setFlags(
+                    QtCore.Qt.ItemIsUserCheckable
+                    | QtCore.Qt.ItemIsEnabled
+                    | QtCore.Qt.ItemIsSelectable
+                )
+                child.setCheckState(
+                    0,
+                    QtCore.Qt.Checked if spec.get("on", True) else QtCore.Qt.Unchecked,
+                )
+                # UserRole+1 marks a *series* row and says which one, so the
+                # checkbox handler and Remove can tell it from a dataset row.
+                child.setData(0, QtCore.Qt.UserRole + 1, index)
+                child.setText(1, spec["metric"])
+                axis = QtWidgets.QComboBox()
+                axis.addItems(["→1", "→2", "→3"])
+                axis.setCurrentIndex(max(0, min(2, spec["axis"] - 1)))
+                axis.setMaximumWidth(56)
+                axis.setToolTip(
+                    "Which y-axis (1=left, 2=right, 3=2nd right). Assigned "
+                    "automatically by unit; override it here."
+                )
+                axis.currentIndexChanged.connect(
+                    lambda a, i=index: self._on_series_axis(i, a + 1)
+                )
+                self.table.setItemWidget(child, 2, axis)
+            row.setExpanded(True)
         self.table.resizeColumnToContents(0)
         self.table.resizeColumnToContents(1)
         self.table.blockSignals(False)
@@ -545,13 +732,19 @@ class OverlayTab(_PlotTab):
         """Redraw for a normalize toggle (axis assignment/limits become moot)."""
         self._draw()
 
-    def _on_item_changed(self, item) -> None:
-        """Persist a dataset's overlay-include flag and redraw."""
-        if self._building or item.column() != 0:
+    def _on_item_changed(self, item, column: int = 0) -> None:
+        """Persist a dataset's include flag, or a series' shown flag, and redraw."""
+        if self._building or column != 0:
             return
-        ds = self.main.project.get(item.data(QtCore.Qt.UserRole))
+        index = item.data(0, QtCore.Qt.UserRole + 1)
+        if index is not None:
+            if 0 <= index < len(self.series):
+                self.series[index]["on"] = item.checkState(0) == QtCore.Qt.Checked
+                self._draw()
+            return
+        ds = self.main.project.get(item.data(0, QtCore.Qt.UserRole))
         if ds is not None:
-            ds.overlay_on = item.checkState() == QtCore.Qt.Checked
+            ds.overlay_on = item.checkState(0) == QtCore.Qt.Checked
             self._draw()
 
     def _on_shift_edit(self, ds, edit) -> None:
@@ -624,7 +817,7 @@ class OverlayTab(_PlotTab):
         """Re-sync the metric combos and table, then redraw."""
         if not self._datasets:
             return
-        self._sync_metrics()
+        self._prune_series()
         self._sync_table()
         self._draw()
 
@@ -640,33 +833,39 @@ class OverlayTab(_PlotTab):
     def _gather_entries(self, normalize: bool) -> list:
         """Collect one entry dict per (dataset × active metric slot) series."""
         entries = []
-        for slot, metric, uaxis in self._active_metrics():
-            for ds in self._datasets:
-                if not ds.overlay_on:
-                    continue
-                res = self._series_for(ds, metric)
-                if res is None:
-                    continue
-                s, name, unit = res
-                if s is None or s.empty:
-                    continue
-                x = mdates.date2num((s.index + ds.view_shift).to_pydatetime())
-                y = s.to_numpy(dtype=float)
-                if normalize:
-                    lo, hi = np.nanmin(y), np.nanmax(y)
-                    if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
-                        y = (y - lo) / (hi - lo)
-                entries.append(
-                    {
-                        "ds": ds,
-                        "slot": slot,
-                        "uaxis": uaxis,
-                        "x": x,
-                        "y": y,
-                        "name": name,
-                        "unit": unit,
-                    }
-                )
+        # Line style separates a dataset's *own* variables: colour already says
+        # which dataset a curve belongs to, so the style only has to tell one
+        # dataset's series apart from each other.
+        per_dataset: dict = {}
+        for index, metric, uaxis in self._active_metrics():
+            ds = self.main.project.get(self.series[index]["ds_id"])
+            if ds is None or not ds.overlay_on:
+                continue
+            res = self._series_for(ds, metric)
+            if res is None:
+                continue
+            s, name, unit = res
+            if s is None or s.empty:
+                continue
+            x = mdates.date2num((s.index + ds.view_shift).to_pydatetime())
+            y = s.to_numpy(dtype=float)
+            if normalize:
+                lo, hi = np.nanmin(y), np.nanmax(y)
+                if np.isfinite(lo) and np.isfinite(hi) and hi > lo:
+                    y = (y - lo) / (hi - lo)
+            slot = per_dataset.get(ds.id, 0)
+            per_dataset[ds.id] = slot + 1
+            entries.append(
+                {
+                    "ds": ds,
+                    "slot": slot,
+                    "uaxis": uaxis,
+                    "x": x,
+                    "y": y,
+                    "name": name,
+                    "unit": unit,
+                }
+            )
         return entries
 
     def _draw_on(self, ax) -> None:
@@ -693,7 +892,7 @@ class OverlayTab(_PlotTab):
             ax.text(
                 0.5,
                 0.5,
-                "Pick a metric and tick one or more datasets to overlay.",
+                "Click 'Add variable…' to put a parameter on the plot.",
                 ha="center",
                 va="center",
                 transform=ax.transAxes,
@@ -762,7 +961,13 @@ class OverlayTab(_PlotTab):
         """Draw all series on one axis, scaled to 0–1 (colour=dataset, style=slot)."""
         for e in entries:
             color = self._dataset_color(e["ds"], cycle)
-            ax.plot(e["x"], e["y"], lw=1.4, ls=_METRIC_STYLES[e["slot"]], color=color)
+            ax.plot(
+                e["x"],
+                e["y"],
+                lw=1.4,
+                ls=_METRIC_STYLES[e["slot"] % len(_METRIC_STYLES)],
+                color=color,
+            )
         ax.set_ylabel("Normalized (0–1)")
         ylim = _autoscale.y_limits([ax], log_y=False, anchor_zero=True)
         if ylim is not None:
@@ -828,7 +1033,7 @@ class OverlayTab(_PlotTab):
             target = axis_for[e["_uaxis"]]
             color = self._dataset_color(e["ds"], cycle)
             e["_color"] = color
-            e["_style"] = _METRIC_STYLES[e["slot"]]
+            e["_style"] = _METRIC_STYLES[e["slot"] % len(_METRIC_STYLES)]
             target.plot(e["x"], e["y"], lw=1.4, ls=e["_style"], color=color)
 
         # Label each axis by its metric(s) + unit, and apply its log/limits. Each
@@ -913,7 +1118,7 @@ class OverlayTab(_PlotTab):
                         [],
                         [],
                         color=self._dataset_color(e["ds"], _active_color_cycle()),
-                        ls=_METRIC_STYLES[e["slot"]],
+                        ls=_METRIC_STYLES[e["slot"] % len(_METRIC_STYLES)],
                         lw=1.4,
                     )
                 )
