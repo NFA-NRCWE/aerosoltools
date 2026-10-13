@@ -14,6 +14,18 @@ from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
 
 
+def _name_key(name):
+    """Sort key putting size bins in numeric order, named columns after them.
+
+    The bin columns are named by their midpoint, so a plain string sort files
+    115.5 nm between 11.5 and 15.4.
+    """
+    try:
+        return (0, float(name), "")
+    except (TypeError, ValueError):
+        return (1, 0.0, str(name).lower())
+
+
 class CorrelationTab(_PlotTab):
     """Correlate (or Bland–Altman compare) one parameter between two datasets.
 
@@ -39,20 +51,31 @@ class CorrelationTab(_PlotTab):
         self.controls.addWidget(QtWidgets.QLabel("Analysis:"))
         self.controls.addWidget(self.analysis)
 
+        # Each axis picks its own dataset *and* its own parameter: the two need
+        # not be the same quantity (a DiSCmini's number concentration against an
+        # aethalometer's black carbon, say), so the lists are each dataset's own
+        # columns rather than the intersection of the two.
         self.x_combo = QtWidgets.QComboBox()
         self.x_combo.currentIndexChanged.connect(self._on_pair_change)
         self.controls.addWidget(QtWidgets.QLabel("X:"))
         self.controls.addWidget(self.x_combo)
+
+        self.param_x = QtWidgets.QComboBox()
+        self.param_x.setMinimumWidth(110)
+        self.param_x.setToolTip("Which of the X dataset's parameters to plot.")
+        self.controls.addWidget(QtWidgets.QLabel("parameter_x:"))
+        self.controls.addWidget(self.param_x)
 
         self.y_combo = QtWidgets.QComboBox()
         self.y_combo.currentIndexChanged.connect(self._on_pair_change)
         self.controls.addWidget(QtWidgets.QLabel("Y:"))
         self.controls.addWidget(self.y_combo)
 
-        self.param = QtWidgets.QComboBox()
-        self.param.setMinimumWidth(90)
-        self.controls.addWidget(QtWidgets.QLabel("Parameter:"))
-        self.controls.addWidget(self.param)
+        self.param_y = QtWidgets.QComboBox()
+        self.param_y.setMinimumWidth(110)
+        self.param_y.setToolTip("Which of the Y dataset's parameters to plot.")
+        self.controls.addWidget(QtWidgets.QLabel("parameter_y:"))
+        self.controls.addWidget(self.param_y)
 
         # Restrict the correlation to one activity (e.g. a marked side-by-side
         # region). "All data" uses the full overlapping record.
@@ -211,36 +234,33 @@ class CorrelationTab(_PlotTab):
             combo.setCurrentIndex(idx)
             combo.blockSignals(False)
 
-    def _common_parameters(self) -> list:
-        """Numeric column names present in *both* selected datasets."""
-        xds = self._dataset(self.x_combo.currentData())
-        yds = self._dataset(self.y_combo.currentData())
-        if xds is None or yds is None:
+    @staticmethod
+    def _parameters(ds) -> list:
+        """One dataset's numeric column names, Total_conc first."""
+        if ds is None:
             return []
-
-        def numeric_cols(obj) -> set:
-            """Return the object's non-boolean column names (data + extra)."""
-            cols = set(obj.data.select_dtypes(exclude="bool").columns)
-            extra = getattr(obj, "extra_data", None)
-            if extra is not None and not extra.empty:
-                cols |= set(extra.select_dtypes(exclude="bool").columns)
-            return cols - set(getattr(obj, "activities", []))
-
-        common = numeric_cols(xds.obj) & numeric_cols(yds.obj)
-        ordered = ["Total_conc"] if "Total_conc" in common else []
-        ordered += sorted(c for c in common if c != "Total_conc")
-        return ordered
+        obj = ds.obj
+        cols = set(obj.data.select_dtypes(exclude="bool").columns)
+        extra = getattr(obj, "extra_data", None)
+        if extra is not None and not extra.empty:
+            cols |= set(extra.select_dtypes(exclude="bool").columns)
+        cols -= set(getattr(obj, "activities", []))
+        ordered = ["Total_conc"] if "Total_conc" in cols else []
+        return ordered + sorted((c for c in cols if c != "Total_conc"), key=_name_key)
 
     def _sync_params(self) -> None:
-        """Repopulate the shared-parameter combo from the chosen X/Y pair."""
-        self.param.blockSignals(True)
-        prev = self.param.currentText()
-        self.param.clear()
-        self.param.addItems(self._common_parameters())
-        idx = self.param.findText(prev)
-        if idx >= 0:
-            self.param.setCurrentIndex(idx)
-        self.param.blockSignals(False)
+        """Repopulate each axis' parameter combo from its own dataset."""
+        for combo, ds in (
+            (self.param_x, self._dataset(self.x_combo.currentData())),
+            (self.param_y, self._dataset(self.y_combo.currentData())),
+        ):
+            combo.blockSignals(True)
+            prev = combo.currentText()
+            combo.clear()
+            combo.addItems(self._parameters(ds))
+            idx = combo.findText(prev)
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+            combo.blockSignals(False)
 
     def _sync_activities(self) -> None:
         """Repopulate the activity combo from the project's tasks."""
@@ -304,10 +324,13 @@ class CorrelationTab(_PlotTab):
             raise ValueError("Load at least two datasets to compare.")
         if xds is yds:
             raise ValueError("Pick two different datasets for X and Y.")
-        if not self.param.count():
-            raise ValueError("The two datasets share no common parameter to correlate.")
+        p_x = self.param_x.currentText().strip()
+        p_y = self.param_y.currentText().strip()
+        if not p_x or not p_y:
+            raise ValueError("Pick a parameter on both axes.")
 
-        parameter = self.param.currentText().strip() or None
+        # One name when both axes use it, so the core takes its simple path.
+        parameter = p_x if p_x == p_y else (p_x, p_y)
         kwargs = dict(parameter=parameter, **self._align_kwargs())
 
         # The core draws here but also prints a summary line containing a "µ"
