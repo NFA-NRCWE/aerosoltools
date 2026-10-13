@@ -62,7 +62,7 @@ class AeroOpticalTab(_PlotTab):
         self.topdown = QtWidgets.QCheckBox("Top-down")
         self.topdown.setToolTip(
             "Look straight down the concentration axis, so the bars read as a "
-            "plain optical x aerodynamic heat map. Untick to go back to the 3-D "
+            "plain aerodynamic x optical heat map. Untick to go back to the 3-D "
             "view (your rotation is remembered)."
         )
         self.topdown.stateChanged.connect(self._on_topdown)
@@ -277,7 +277,7 @@ class AeroOpticalTab(_PlotTab):
         )
 
     def _draw_bottom(self) -> None:
-        """3-D bar plot of the optical×aerodynamic distribution at the cursor."""
+        """3-D bar plot of the aerodynamic×optical distribution at the cursor."""
         ax = self.ax_bot
         # ax.clear() resets the camera, so remember where the user left it --
         # but only when the view on screen is their own rotation, not the
@@ -291,9 +291,12 @@ class AeroOpticalTab(_PlotTab):
             self._norm = self._current_norm()
             if self._sm is not None:
                 self._sm.set_norm(self._norm)
-        mat = self._disp[self._sel]  # (n_optical, n_aero)
-        xe = np.log10(self._opt_edges)  # optical on x
-        ye = np.log10(self._aero_edges)  # aerodynamic on y
+        # Aerodynamic on x, optical on y -- the same way round in the 3-D and
+        # the top-down view, so ticking Top-down changes the camera and nothing
+        # else. The cube is stored (optical, aero), hence the transpose.
+        mat = self._disp[self._sel].T  # (n_aero, n_optical)
+        xe = np.log10(self._aero_edges)  # aerodynamic on x
+        ye = np.log10(self._opt_edges)  # optical on y
         xs, ys, zs, dxs, dys, dzs, colors = [], [], [], [], [], [], []
         for i in range(mat.shape[0]):
             for j in range(mat.shape[1]):
@@ -310,8 +313,8 @@ class AeroOpticalTab(_PlotTab):
         if dzs:
             cmap = ScalarMappable(norm=self._norm, cmap=_CMAP).to_rgba(colors)
             ax.bar3d(xs, ys, zs, dxs, dys, dzs, color=cmap, shade=True)
-        self._log_ticks(ax.set_xticks, ax.set_xticklabels, self._opt_edges)
-        self._log_ticks(ax.set_yticks, ax.set_yticklabels, self._aero_edges)
+        self._log_ticks(ax.set_xticks, ax.set_xticklabels, self._aero_edges)
+        self._log_ticks(ax.set_yticks, ax.set_yticklabels, self._opt_edges)
         # Pin the axes to the bin range *after* the ticks: on a 3-D axis
         # set_xticks widens the view limits to cover the ticks, which is what
         # pushed the diameter axes out to whole decades (100 nm ... 100 um) with
@@ -321,8 +324,8 @@ class AeroOpticalTab(_PlotTab):
         ax.set_xlim(xe[0], xe[-1])
         ax.set_ylim(ye[0], ye[-1])
         ax.set_zlim(self._norm.vmin, self._norm.vmax)
-        ax.set_xlabel("Optical Ø (nm)", fontsize=8)
-        ax.set_ylabel("Aerodynamic Ø (nm)", fontsize=8)
+        ax.set_xlabel("Aerodynamic Ø (nm)", fontsize=8)
+        ax.set_ylabel("Optical Ø (nm)", fontsize=8)
         if self.normalize.isChecked():
             zlabel = "Norm. conc."
         else:
@@ -334,7 +337,7 @@ class AeroOpticalTab(_PlotTab):
         )
         if self.topdown.isChecked():
             # Straight down the concentration axis: the bars read as a plain
-            # optical x aerodynamic heat map, coloured by the same scale.
+            # aerodynamic x optical heat map, coloured by the same scale.
             ax.view_init(elev=90, azim=-90)
             ax.set_zticks([])
             ax.set_zlabel("")

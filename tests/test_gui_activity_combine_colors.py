@@ -67,6 +67,26 @@ def test_non_overlapping_intersection_is_empty_not_an_error(win):
     assert "Never" in proj.user_activities()  # created, so it can be seen and deleted
 
 
+def test_the_dialog_can_delete_the_sources(win):
+    from aerosoltools.gui.qt import QtCore
+    from aerosoltools.gui.tabs.timeseries import CombineActivitiesDialog
+
+    proj = win.project
+    dlg = CombineActivitiesDialog(None, proj.user_activities())
+    assert not dlg.delete_sources.isChecked()  # kept, unless asked
+
+    for row in range(dlg.list.count()):
+        dlg.list.item(row).setCheckState(QtCore.Qt.Checked)
+    assert set(dlg.selected()) == {"Sanding", "Extraction off"}
+
+    proj.combine_activities(dlg.selected(), "Both", "union")
+    for name in dlg.selected():
+        proj.delete_activity(name)
+
+    assert proj.user_activities() == ["Both"]
+    assert "Sanding" not in proj.datasets[0].obj.activities
+
+
 def test_combine_rejects_bad_input(win):
     proj = win.project
     with pytest.raises(ValueError):

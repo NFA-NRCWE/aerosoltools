@@ -60,12 +60,29 @@ def test_diameter_axes_do_not_move_between_time_steps(tab):
 
     assert at_peak == at_quiet
     # ... and they span the full bin range, not just the populated bars.
+    # Aerodynamic is x, optical is y -- the same way round in both views.
     assert at_peak[0] == pytest.approx(
-        (np.log10(tab._opt_edges[0]), np.log10(tab._opt_edges[-1]))
-    )
-    assert at_peak[1] == pytest.approx(
         (np.log10(tab._aero_edges[0]), np.log10(tab._aero_edges[-1]))
     )
+    assert at_peak[1] == pytest.approx(
+        (np.log10(tab._opt_edges[0]), np.log10(tab._opt_edges[-1]))
+    )
+    assert tab.ax_bot.get_xlabel().startswith("Aerodynamic")
+    assert tab.ax_bot.get_ylabel().startswith("Optical")
+
+
+def test_top_down_does_not_transpose_the_data(tab):
+    # Ticking Top-down moves the camera and nothing else, so a feature stays
+    # where it was rather than mirroring across the diagonal.
+    tab.topdown.setChecked(False)
+    tab._draw_bottom()
+    before = (tab.ax_bot.get_xlim(), tab.ax_bot.get_ylim())
+    labels_before = (tab.ax_bot.get_xlabel(), tab.ax_bot.get_ylabel())
+
+    tab.topdown.setChecked(True)
+    assert (tab.ax_bot.get_xlim(), tab.ax_bot.get_ylim()) == before
+    assert (tab.ax_bot.get_xlabel(), tab.ax_bot.get_ylabel()) == labels_before
+    tab.topdown.setChecked(False)
 
 
 def test_scale_modes(tab):

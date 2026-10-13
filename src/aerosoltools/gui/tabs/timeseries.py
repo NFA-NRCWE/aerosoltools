@@ -198,8 +198,8 @@ def _color_icon(hex_color: str, size: int = 12) -> "QtGui.QIcon":
 class CombineActivitiesDialog(QtWidgets.QDialog):
     """Build one activity out of two or more existing ones.
 
-    The originals are always kept — deleting them afterwards is the user's call
-    (GitHub #37).
+    The originals are kept unless *Delete the combined activities afterwards*
+    is ticked, which saves removing a long list of them one by one (GitHub #37).
     """
 
     def __init__(self, parent, names):
@@ -242,9 +242,15 @@ class CombineActivitiesDialog(QtWidgets.QDialog):
         row.addWidget(self.name, stretch=1)
         layout.addLayout(row)
 
-        layout.addWidget(
-            QtWidgets.QLabel("The activities you combine are kept as they are.")
+        self.delete_sources = QtWidgets.QCheckBox(
+            "Delete the combined activities afterwards"
         )
+        self.delete_sources.setToolTip(
+            "Remove the activities you combined once the new one is made, "
+            "rather than deleting them one by one. Off by default — the "
+            "combined activity is created either way."
+        )
+        layout.addWidget(self.delete_sources)
 
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
@@ -749,6 +755,9 @@ class TimeSeriesTab(_PlotTab):
                 f"'{new_name}' was created but covers no time — the chosen "
                 "activities never overlap.",
             )
+        if dlg.delete_sources.isChecked():
+            for name in dlg.selected():
+                proj.delete_activity(name)
         self._sync_activities()
         self.main.refresh_all()
 

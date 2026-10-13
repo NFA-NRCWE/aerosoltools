@@ -9,18 +9,27 @@ the concentration decays back towards the background. The models describe the
 window opens at for the background — as this module originally did — forces the
 modelled decay to flatten out wherever the measurement happened to begin, which
 biases the loss rate, the peak excess and every quantity derived from them. The
-curve therefore starts at ``P0 + xi``, where the *signed* initial excess ``xi``
-is fitted alongside the background ``P0``:
+curve therefore starts at ``P0 + xi``, where the initial excess ``xi`` is fitted
+alongside the background ``P0``:
 
 * ``xi > 0`` — the window opened **above** the background, e.g. while an earlier
   event was still decaying.
 * ``xi = 0`` — the classic peak that starts and ends at the same level.
-* ``xi < 0`` — the window opened **below** the level the decay settles at, e.g.
-  because another activity or process raised the baseline during or after the
-  emission, so the concentration never returns to where it started.
 
-Neither level constrains the other; only the concentration itself has a floor,
-which keeps ``P0 + xi >= 0``.
+Both levels are concentrations, so both are bounded below by zero: ``P0 >= 0``
+and ``xi >= 0``. The window can therefore not open *below* the level the decay
+settles at — an excess is an excess (GitHub #30).
+
+A fit that would rather have had a negative ``xi`` is pinned at that bound, and
+says so in :attr:`DecayResult.start_at_bound` instead of silently reporting
+zero. It usually means one of two things, and they have different remedies:
+
+* the window **ends while the concentration is still falling**, so ``P0`` is
+  fitted above the true background and the pre-emission samples are left below
+  it — move the region end out; or
+* a slowly-decaying (second- or combined-order) tail, where the background and
+  the initial excess trade off against each other at almost no cost in misfit —
+  see :data:`_LEVEL_PENALTY`.
 
 Four loss models are offered, differing in how the excess is removed:
 
@@ -130,13 +139,15 @@ class DecayResult(Mapping):
         background: The fitted **asymptote** ``P0`` -- the true background the
             decay relaxes to. Not necessarily the level the window started at.
         start_concentration: Level the series sat at when the source came on.
-            Equals ``background + initial_excess``. Independent of
-            ``background``: above it when an earlier event was still decaying,
-            below it when a later activity raised the baseline.
-        initial_excess: Signed difference between the start level and
-            ``background`` (``xi``). Positive when the window opened above the
-            background, negative when the concentration never came back down to
-            where it started, zero for a peak that starts at background.
+            Equals ``background + initial_excess``, so never below
+            ``background``; above it when an earlier event was still decaying.
+        initial_excess: How far the start level sat above ``background``
+            (``xi``), never negative. Positive when the window opened above the
+            background, zero for a peak that starts at background.
+        start_at_bound: True when the fit would have preferred a *negative*
+            initial excess and was pinned at zero instead. Worth acting on: it
+            usually means the window ends while the concentration is still
+            falling, so ``background`` is fitted above the true one.
         peak_concentration: Modelled peak concentration (``background`` + excess).
         peak_excess: Peak excess over background (``Xmax``).
         emission_rate: Volumetric emission rate ``E`` (concentration/s).
@@ -176,6 +187,8 @@ class DecayResult(Mapping):
     window_start: pd.Timestamp
     model_popt: list
     # Optional (model-order / volume / air-exchange dependent).
+    #: True when the fit wanted a negative initial excess and was pinned at 0.
+    start_at_bound: bool = False
     zeroth_order_rate: Optional[float] = None
     zeroth_order_rate_unit: Optional[str] = None
     loss_rate_per_hour: Optional[float] = None
@@ -258,14 +271,15 @@ def _pos(x) -> float:
 
 
 def _signed(x) -> float:
-    """Pass a scalar parameter through with its sign intact.
+    """Pass the initial excess ``xi`` through with its sign intact.
 
-    Used for the initial excess ``xi`` alone. Every other model parameter is a
-    magnitude, but ``xi`` is a *difference* between two independent levels — the
-    concentration when the source came on and the one the decay settles at — and
-    either can be the larger. A peak whose baseline is raised by some later
-    activity never returns to its pre-emission level, and is described by
-    ``xi < 0``.
+    Every other model parameter is a magnitude, folded with :func:`_pos`. ``xi``
+    is a *difference* between two levels, and although the fit constrains it to
+    ``>= 0`` (GitHub #30) the kernels stay valid for a negative value on
+    purpose: the rise fit searches with the lower end free and is clamped
+    afterwards, which is what lets it report that a fit *wanted* to go below the
+    background (:attr:`DecayResult.start_at_bound`). Folding the sign here would
+    flatten the objective below zero and hide that.
     """
     return float(x)
 
@@ -300,7 +314,7 @@ def _first_order(t, k, P0, E, t0, tp, xi=0.0):
     with np.errstate(over="ignore", invalid="ignore"):
         xss = E / k if k > 0 else 0.0
         # X(s) relaxes from the initial excess xi towards the steady state xss.
-        # xi < 0 (a start below the background) needs no special case: the same
+        # xi is bounded at 0, but the expression is written to stay valid for
         # exponential simply relaxes upward instead of downward.
         relax = np.exp(-k * np.clip(s, 0.0, None))
         emit = xss * (1.0 - relax) + xi * relax
@@ -523,6 +537,12 @@ _LEVEL_PENALTY = {
     "free_peak": 1.6,
 }
 
+#: How far below zero the initial excess has to want to go before the fit is
+#: reported as pinned at its bound, as a fraction of the peak excess. A start a
+#: hair under the background is fitting noise on a peak of several hundred, not
+#: a baseline that was raised after the emission.
+_XI_BOUND_TOLERANCE = 0.02
+
 #: A fitted background at or below this fraction of the lowest observed decay
 #: sample is treated as *unidentified* rather than measured: it means the
 #: optimiser slid the asymptote onto the bottom of its allowed range, which a
@@ -576,10 +596,9 @@ def _invert_emission(
         loss: The model's fitted loss constant(s).
         xmax: Peak excess above the background asymptote.
         tp: Emission duration (s).
-        xi: Excess already present when the source turned on. Positive when the
-            window opened above the background (the source only has to supply
-            the difference), negative when it opened below and the source has
-            further to climb.
+        xi: Excess already present when the source turned on (``>= 0``).
+            Positive when the window opened above the background, so the source
+            only has to supply the difference.
     """
     if tp <= 0 or xmax <= 0:
         return 0.0
@@ -1142,19 +1161,27 @@ class DecayFitMixin:
                 return None
 
             # -- stage 2: the rise -> the excess already there, and from it E --
-            # The two levels are independent: the window may open *above* the
-            # background (an earlier event still decaying, xi > 0) or *below* it
-            # (a later activity raises the baseline, so the concentration never
-            # returns to where it started, xi < 0). Only the concentration
-            # itself has a floor, which puts the start at P0 + xi >= 0.
-            #
-            # Both ends of the range also admit whatever the caller asked for,
-            # so a level typed or dragged past them is not snapped back from
-            # under the cursor.
-            xi_seed = 0.0 if anchored else start_seed - P0
-            xi_lo = min(-P0, xi_seed)
+            # The two levels are independent -- the window may open above the
+            # background, with an earlier event still decaying -- but an excess
+            # is an excess: xi >= 0, so the window cannot open *below* the level
+            # the decay settles at (GitHub #30). The upper end still admits
+            # whatever the caller asked for, so a level typed or dragged past it
+            # is not snapped back from under the cursor.
+            # A start *typed or dragged* below the background is clamped the
+            # same way a fitted one is, so the two routes agree.
+            xi_raw = 0.0 if anchored else start_seed - P0
+            xi_seed = max(0.0, xi_raw)
+            # Fitted with the lower end left free (down to -P0, where the
+            # concentration itself would hit zero) and *then* clamped to 0. With
+            # a single free parameter the bounded optimum sits exactly on the
+            # bound whenever the free one is negative, so clamping gives the
+            # same answer as bounding -- and, unlike bounding, it also tells us
+            # that the fit wanted to go below, which is worth reporting rather
+            # than silently returning zero.
+            xi_lo = -P0
             xi_hi = max(xmax, xi_seed, 1e-12)
             xi, xi_err = xi_seed, 0.0
+            wanted_negative = xi_raw < -_XI_BOUND_TOLERANCE * max(float(xmax), 1e-30)
 
             def rise_model(t_, xi_):
                 # E follows from the anchored peak, so the rise has exactly one
@@ -1179,6 +1206,14 @@ class DecayFitMixin:
                         )
                 except (RuntimeError, ValueError):
                     xi = xi_seed
+                # The fit ran, so its verdict replaces the seed's.
+                wanted_negative = xi < -_XI_BOUND_TOLERANCE * max(float(xmax), 1e-30)
+
+            # An excess is an excess, so anything below zero -- fitted, typed or
+            # dragged -- is clamped. That it *wanted* to go below is a finding in
+            # its own right (see the module docstring), and is kept.
+            if xi < 0.0:
+                xi, xi_err = 0.0, 0.0
 
             E = _invert_emission(name, loss, xmax, tp, xi)
             popt = [*loss, P0, E, t0_val, tp, xi]
@@ -1186,6 +1221,7 @@ class DecayFitMixin:
 
             return {
                 "variant": variant,
+                "wanted_negative_xi": wanted_negative,
                 "popt": popt,
                 "loss": loss,
                 "loss_err": loss_err,
@@ -1205,8 +1241,12 @@ class DecayFitMixin:
 
         if not optimize:
             # A pure preview of the guess: use the rung that honours every
-            # supplied level as given.
-            return attempt("split", optimise=False)
+            # supplied level as given. A start typed or dragged below the
+            # background is clamped like a fitted one, and reported the same way.
+            preview = attempt("split", optimise=False)
+            if preview is not None:
+                preview["at_bound"] = preview.get("wanted_negative_xi", False)
+            return preview
 
         candidates = [
             c
@@ -1224,10 +1264,21 @@ class DecayFitMixin:
         if credible:
             candidates = credible
 
-        return min(
+        best = min(
             candidates,
             key=lambda c: (1.0 - c["r2"]) * _LEVEL_PENALTY[c["variant"]],
         )
+        # "anchored" fixes the start at the background by construction, so it
+        # can never report wanting to go below it. The verdict therefore comes
+        # from the rungs that actually fit the initial excess, whichever rung
+        # finally won -- otherwise a peak that opened below its settling level
+        # would be silently absorbed into a dragged-down background.
+        best["at_bound"] = any(
+            c.get("wanted_negative_xi", False)
+            for c in candidates
+            if c["variant"] != "anchored"
+        )
+        return best
 
     @staticmethod
     def _effective_rate(name, loss, xmax) -> float:
@@ -1333,6 +1384,7 @@ class DecayFitMixin:
             "background": P0,
             "start_concentration": fit["P_start"],
             "initial_excess": fit["xi"],
+            "start_at_bound": bool(fit.get("at_bound", False)),
             "peak_concentration": peak_conc,
             "peak_excess": fit["xmax"],
             "emission_rate": E,

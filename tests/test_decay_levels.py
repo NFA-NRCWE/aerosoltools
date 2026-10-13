@@ -257,33 +257,62 @@ def test_half_life_and_wall_loss_survive_a_non_exponential_model():
 
 # Kept above -TRUE_BG so the synthetic concentration stays positive.
 @pytest.mark.parametrize("initial_excess", [-30.0, -60.0, -80.0])
-def test_a_raised_baseline_is_recovered(initial_excess):
-    """The concentration ends ABOVE where it started (GitHub #30 follow-up).
+def test_a_raised_baseline_is_pinned_and_reported(initial_excess):
+    """A window opening below the settling level is clamped, not hidden.
 
-    Some emissions are followed by a new activity or process that lifts the
-    baseline, so the decay settles above the pre-emission level. Forcing the
-    start to be at or above the background could not represent that at all.
+    An excess is an excess: ``xi >= 0`` (GitHub #30). Where the data would
+    rather have a negative one -- here, a synthetic peak whose baseline is
+    lifted after the emission so it settles above where it started -- the fit
+    sits on the bound and says so, rather than silently returning zero.
     """
     obj, y = _first_order_peak(initial_excess)
     assert y[-1] > y[0], "the synthetic case must actually end above its start"
 
     res = _fit(obj)
 
+    assert res.initial_excess == 0.0
+    assert res.start_concentration == pytest.approx(res.background)
+    assert res.start_at_bound is True
+
+    # The flag has to be worth raising: the model cannot represent this peak,
+    # so the fit absorbs it by dragging the background down to meet the opening
+    # level and slowing the decay to match. Both are visibly wrong, which is
+    # exactly why the user is told rather than handed a silent zero.
+    assert res.background < 0.9 * TRUE_BG
+    assert res.params["k"] < 0.9 * TRUE_K
+
+
+@pytest.mark.parametrize("initial_excess", [-5.0, 0.0, 60.0, 120.0, 300.0])
+def test_an_ordinary_peak_is_not_flagged(initial_excess):
+    """The flag must mean something -- it cannot be on for every fit.
+
+    ``-5`` is there on purpose: a start a hair below the background is fitting
+    noise on a peak of several hundred, not a raised baseline.
+    """
+    res = _fit(_first_order_peak(initial_excess)[0])
+    assert res.start_at_bound is False
+    # ... and these are the fits that recover the truth.
     assert res.background == pytest.approx(TRUE_BG, rel=0.10)
     assert res.params["k"] == pytest.approx(TRUE_K, rel=0.10)
-    # The start is genuinely below the background, and tracks the data.
-    assert res.initial_excess < 0
-    assert res.start_concentration < res.background
-    # Tolerance is absolute: the onset detector lands a little after the true
-    # emission start, so the modelled pre-emission level sits slightly above the
-    # first sample. That offset does not scale with the (small) start level.
-    assert res.start_concentration == pytest.approx(float(y[0]), abs=0.2 * TRUE_BG)
 
 
-def test_the_two_levels_move_independently():
-    """Sweeping the start across the background must not drag the background."""
+def test_the_flag_survives_whichever_level_rung_wins():
+    """It comes from the rungs that fit xi, not from the one that won.
+
+    "anchored" pins the start at the background by construction, so it can
+    never report wanting to go below it; if the verdict were read off the
+    winner, a peak that opened below its settling level would vanish into a
+    dragged-down background without a word.
+    """
+    res = _fit(_first_order_peak(-60.0)[0])
+    assert res.start_at_bound is True
+    assert res.initial_excess == 0.0  # i.e. the winner looks "anchored"
+
+
+def test_the_two_levels_still_move_independently_above_the_background():
+    """Raising the start must not drag the background up with it."""
     backgrounds = []
-    for initial_excess in (-80.0, -40.0, 0.0, 60.0, 120.0):
+    for initial_excess in (0.0, 60.0, 120.0):
         obj, _ = _first_order_peak(initial_excess)
         res = _fit(obj)
         backgrounds.append(res.background)
@@ -311,15 +340,15 @@ def test_every_model_evaluates_with_a_start_below_the_background(model):
     assert curve.max() > 200.0
 
 
-def test_a_negative_initial_excess_keeps_its_sign_in_params():
-    """``params`` takes the magnitude of every parameter except this one."""
+def test_params_agree_with_the_reported_initial_excess():
     obj, _ = _first_order_peak(-60.0)
     res = _fit(obj)
-    assert res.params["xi"] < 0
+    assert res.params["xi"] >= 0
     assert res.params["xi"] == pytest.approx(res.initial_excess, rel=1e-9)
 
 
-def test_a_start_below_the_background_can_be_set_by_hand():
+def test_a_start_typed_below_the_background_is_clamped_too():
+    """The manual route obeys the same bound as the fitted one."""
     obj, _ = _first_order_peak(0.0)
     res = obj.fit_decay(
         (obj.time[0], obj.time[-1]),
@@ -329,5 +358,19 @@ def test_a_start_below_the_background_can_be_set_by_hand():
         optimize=False,
     )
     assert res.background == pytest.approx(TRUE_BG, rel=1e-6)
-    assert res.start_concentration == pytest.approx(TRUE_BG * 0.4, rel=1e-6)
-    assert res.initial_excess < 0
+    assert res.initial_excess == 0.0
+    assert res.start_concentration == pytest.approx(TRUE_BG, rel=1e-6)
+    assert res.start_at_bound is True
+
+
+def test_a_start_typed_above_the_background_is_honoured():
+    obj, _ = _first_order_peak(0.0)
+    res = obj.fit_decay(
+        (obj.time[0], obj.time[-1]),
+        model="first_order",
+        background=TRUE_BG,
+        start_concentration=TRUE_BG * 1.6,
+        optimize=False,
+    )
+    assert res.start_concentration == pytest.approx(TRUE_BG * 1.6, rel=1e-6)
+    assert res.start_at_bound is False

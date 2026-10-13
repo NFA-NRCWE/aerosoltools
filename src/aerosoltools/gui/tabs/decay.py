@@ -78,6 +78,18 @@ _FIT_MODES = {
     "manual": "your values (not fitted)",
 }
 
+#: Appended to the Mode cell when the fit wanted a negative initial excess and
+#: was pinned at zero (see ``DecayResult.start_at_bound``).
+_START_AT_BOUND_NOTE = "start at bound"
+
+
+def _with_bound_note(mode: str, res) -> str:
+    """Mark a fit that was pinned at the initial-excess bound."""
+    if res and res.get("start_at_bound"):
+        return f"{mode} — {_START_AT_BOUND_NOTE}"
+    return mode
+
+
 #: Colour of the draggable start-level line (where the window opened).
 _START_COLOR = "#8c6bb1"
 #: Minimum length of the draggable start-level segment, as a fraction of the
@@ -1199,11 +1211,21 @@ class DecayTab(_PlotTab):
             "guided": "optimised from your values",
             "manual": "press Fit to optimise from here",
         }[mode]
+        tail = "Drag the handles, scroll to change the rate, or edit the fields."
+        if res.get("start_at_bound"):
+            # The data wanted to open below the level it settles at, which the
+            # model cannot represent, so the fit will have absorbed it elsewhere
+            # -- usually a background dragged down and a decay slowed to match.
+            tail = (
+                "⚠ The start wanted to sit below the background, which is not "
+                "possible — the background and rate may be biased. Check "
+                "whether the region ends while the trace is still falling."
+            )
         self.result_label.setText(
             f"Selected fit {self._sel + 1}: {model}, {_FIT_MODES[mode]} "
             f"({hint}) — "
             f"R² = {res['r_squared']:.4f}, decay R² = {res['decay_r_squared']:.4f}. "
-            "Drag the handles, scroll to change the rate, or edit the fields."
+            + tail
         )
 
     # -- results table ----------------------------------------------------
@@ -1283,7 +1305,7 @@ class DecayTab(_PlotTab):
             start, end = spec["window"]
             mode = _FIT_MODES[self._fit_mode(spec)]
             base = self._row_cells(res, str(i + 1), "", None)
-            base["mode"] = mode
+            base["mode"] = _with_bound_note(mode, res)
             base["rstart"] = _fmt_time(start)
             base["rend"] = _fmt_time(end)
             if res is not None:
@@ -1293,7 +1315,7 @@ class DecayTab(_PlotTab):
             for mid, bres, excluded in bins:
                 note = "excluded (R²<0.5)" if excluded else ""
                 cells = self._row_cells(bres, f"{i + 1}·bin", f"{mid:g}", note)
-                cells["mode"] = mode
+                cells["mode"] = _with_bound_note(mode, bres)
                 cells["rstart"] = _fmt_time(start)
                 cells["rend"] = _fmt_time(end)
                 rows.append(cells)

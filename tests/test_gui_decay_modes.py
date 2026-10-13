@@ -232,11 +232,11 @@ def test_every_edit_path_recomputes_the_table(tab):
 # -- the two levels are independent in the GUI too ---------------------------
 
 
-def test_start_can_be_dragged_below_the_background(tab):
-    """A later activity can raise the baseline, so the start may sit under it.
+def test_a_start_dragged_below_the_background_is_clamped(tab):
+    """An excess is an excess: the start cannot go under the background (#30).
 
-    The background must stay where the decay puts it. It used to follow the
-    start down, because its seed was capped at the start level.
+    The background must still stay where the decay puts it — it used to follow
+    the start down, because its seed was capped at the start level.
     """
     background = tab._results[0]["background"]
     line = tab._start_line
@@ -245,30 +245,45 @@ def test_start_can_be_dragged_below_the_background(tab):
         _Event(x=tab._x_pixels(xs[0]) + 5, y=tab._line_y_pixels(line), inaxes=tab.ax)
     )
 
-    target = background * 0.4
-    move = _Event(inaxes=tab.ax, ydata=target)
+    move = _Event(inaxes=tab.ax, ydata=background * 0.4)
     tab._on_motion(move)
     tab._on_release(move)
 
     res = tab._results[0]
-    assert res["start_concentration"] == pytest.approx(target, abs=1e-6)
+    assert res["initial_excess"] == 0.0
+    assert res["start_concentration"] == pytest.approx(background, rel=1e-6)
     assert res["background"] == pytest.approx(background, rel=1e-6)
-    assert res["initial_excess"] < 0
+    assert res["start_at_bound"] is True
 
 
-def test_a_start_typed_below_the_background_does_not_move_it(tab):
+def test_a_start_typed_below_the_background_is_clamped(tab):
     background = tab._results[0]["background"]
     _set_field(tab, tab.start_edit, f"{background * 0.4:.0f}")
 
     res = tab._results[0]
-    assert res["start_concentration"] < res["background"]
+    assert res["start_concentration"] == pytest.approx(background, rel=1e-6)
     assert res["background"] == pytest.approx(background, rel=1e-6)
+    assert res["start_at_bound"] is True
 
 
-def test_the_table_reports_a_negative_initial_excess(tab):
+def test_the_table_and_status_line_say_the_fit_is_at_its_bound(tab):
     background = tab._results[0]["background"]
     _set_field(tab, tab.start_edit, f"{background * 0.4:.0f}")
 
     rows, unit = tab._table_rows()
     assert ("Initial excess [%s]" % (unit or "conc"), "xi") in tab._table_columns(unit)
-    assert rows[0]["xi"].lstrip().startswith("-")
+    # Clamped, not negative...
+    assert not rows[0]["xi"].lstrip().startswith("-")
+    # ... and the Mode cell says why, so a zero is never mistaken for a
+    # measurement.
+    assert "start at bound" in rows[0]["mode"]
+    assert "below the background" in tab.result_label.text()
+
+
+def test_an_ordinary_fit_is_not_marked_at_its_bound(tab):
+    background = tab._results[0]["background"]
+    _set_field(tab, tab.start_edit, f"{background * 1.6:.0f}")
+
+    rows, _unit = tab._table_rows()
+    assert "start at bound" not in rows[0]["mode"]
+    assert tab._results[0]["start_at_bound"] is False
