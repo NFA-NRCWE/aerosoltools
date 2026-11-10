@@ -10,13 +10,13 @@ from __future__ import annotations
 import traceback
 
 import matplotlib.dates as mdates
-import numpy as np
 
 from ..._core.deposition import REGION_LABELS
 from ..logic import helpers
 from ..qt import QtWidgets
 from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
+from ._zoommeans import LegendMeans
 
 #: One colour per region, from the same colour-blind-safe palette the PM-bands
 #: pane uses, so the two panes read alike. Total is grey: it is the sum of the
@@ -129,8 +129,11 @@ class DepositionTab(_PlotTab):
             work.deposition_calc(region=key, dtype=dtype, inhalable=inhalable)
 
         activity = self.activity.currentText()
-        mask = work.data[activity].astype(bool)
-        dep = work.extra_data.loc[mask]
+        full = work.extra_data
+        mask = work.data[activity].astype(bool).reindex(full.index, fill_value=False)
+        dep = full.loc[mask]
+        # Legend means are time-weighted and follow the zoom (GitHub #42).
+        means = LegendMeans(ax, full.index, mask)
 
         ax.clear()
         x = dep.index
@@ -138,31 +141,29 @@ class DepositionTab(_PlotTab):
             label = f"DEP{dchar}_{key}"
             if label not in dep.columns:
                 continue
-            series = dep[label]
-            mean = float(np.nanmean(series.to_numpy(dtype=float)))
             ax.plot(
                 x,
-                series,
+                dep[label],
                 color=_REGION_COLORS[key],
                 lw=1.8,
                 # Spell out "mean" (rather than "μ") so it is not mistaken for
                 # the µ in µg/m³ already on the y-axis.
-                label=f"{REGION_LABELS[key]} (mean {mean:.3g} {unit})",
+                label=means.add(REGION_LABELS[key], full[label], unit, ".3g"),
                 # The total covers the other three, so dash it rather than
                 # let it read as a fourth region alongside them.
                 ls="--" if key == "total" else "-",
             )
 
         if self.ambient.isChecked():
-            ambient = work.data.loc[mask, "Total_conc"]
+            ambient = work.data["Total_conc"]
             ax.plot(
                 x,
-                ambient,
+                ambient.loc[mask.to_numpy()],
                 color="#888888",
                 lw=1.0,
                 alpha=0.8,
                 ls=":",
-                label=f"Ambient ({dtype})",
+                label=means.add(f"Ambient ({dtype})", ambient, unit, ".3g"),
             )
 
         ax.set_ylabel(f"Deposited {dtype}, {unit}")
@@ -173,6 +174,8 @@ class DepositionTab(_PlotTab):
             mdates.ConciseDateFormatter(mdates.AutoDateLocator())
         )
         ax.legend(loc="upper right")
+        self._legend_means = means  # Matplotlib keeps the callback weakly
+        means.attach()
 
     def refresh(self) -> None:
         """Recompute and redraw the deposition time series."""

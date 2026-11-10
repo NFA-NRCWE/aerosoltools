@@ -77,6 +77,14 @@ Restricts the plot to one marked activity; leave it on **All data** for the
 whole record. The legend reports each region's mean over whatever is shown, so
 switching activity gives you the per-task means directly.
 
+## Means in the legend
+
+Each region's label — and the ambient line's, when shown — carries its mean.
+The means are **time-weighted** and **follow the zoom**: zoom or pan and they are
+recomputed for the window on screen, which the legend title then names (e.g.
+*Means for 08:45–09:35*). They are weighted the same way as on the
+[PM bands](pm-bands.md#means-in-the-legend) tab.
+
 ## Under the hood
 
 ```python

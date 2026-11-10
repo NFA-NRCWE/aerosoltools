@@ -55,6 +55,22 @@ record.
 The legend reports each band's mean over whatever is shown, so switching activity
 gives you the per-task means directly.
 
+## Means in the legend
+
+Every band's label carries its mean concentration, in both modes — in cumulative
+mode that is the mean PM value itself (e.g. `PM2.5 (mean 19 µg/m³)`).
+
+- **They follow the zoom.** Zoom or pan and the means are recomputed for the time
+  window on screen; the legend title then names it, e.g. *Means for
+  08:45–09:35*. Press Home to go back to the whole record.
+- **They are time-weighted.** Each sample counts for the time until the next one,
+  so a stretch logged more densely does not count for more. The sample just
+  before a gap (a step longer than five typical sampling intervals), and the last
+  sample, count for the step before them rather than for the gap.
+- Zooming only rewrites the labels: the bands keep their drawing order.
+
+An exported plot keeps the means of the window it was exported at.
+
 ## Under the hood
 
 ```python

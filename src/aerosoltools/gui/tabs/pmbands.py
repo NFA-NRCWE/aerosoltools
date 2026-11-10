@@ -5,12 +5,12 @@ from __future__ import annotations
 import traceback
 
 import matplotlib.dates as mdates
-import numpy as np
 
 from ..logic import helpers
 from ..qt import QtWidgets
 from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
+from ._zoommeans import LegendMeans
 
 #: A categorical, high-contrast palette (Okabe–Ito, colour-blind safe) so the
 #: bands stay easy to tell apart — unlike the old pale diverging scheme whose
@@ -109,8 +109,11 @@ class PMBandsTab(_PlotTab):
         for pm in values:
             work.pm_calc(dtype=dtype, PM=pm)
         activity = self.activity.currentText()
-        mask = work.data[activity].astype(bool)
-        pm_data = work.extra_data.loc[mask]
+        full = work.extra_data
+        mask = work.data[activity].astype(bool).reindex(full.index, fill_value=False)
+        pm_data = full.loc[mask]
+        # Legend means are time-weighted and follow the zoom (GitHub #42).
+        means = LegendMeans(ax, full.index, mask)
 
         ax.clear()
         x = pm_data.index
@@ -121,13 +124,21 @@ class PMBandsTab(_PlotTab):
         if self.cumulative.isChecked():
             # Stacked cumulative areas: 0→Pₓ₀, Pₓ₀→Pₓ₁, …  (top of stack = total).
             # Each layer also gets a crisp top outline in its own colour so the
-            # boundaries between stacked bands read clearly.
+            # boundaries between stacked bands read clearly. Each label carries
+            # the mean of its cumulative value (everything below the cut-off).
             prev = None
             for i, label in present:
                 series = pm_data[label]
                 lower = 0 if prev is None else prev
                 color = cmap[i % len(cmap)]
-                ax.fill_between(x, lower, series, label=label, color=color, alpha=0.85)
+                ax.fill_between(
+                    x,
+                    lower,
+                    series,
+                    label=means.add(label, full[label], unit, ".2g"),
+                    color=color,
+                    alpha=0.85,
+                )
                 ax.plot(x, series, color=color, lw=1.4, alpha=0.95)
                 prev = series
         else:
@@ -135,29 +146,31 @@ class PMBandsTab(_PlotTab):
             # each size range is shown independently. Tallest band first (drawn
             # at the back); every band also gets a full-opacity outline so a
             # large-particle curve is never lost behind a dominant smaller one.
+            # The order is fixed by the full-range mean: zooming only changes
+            # the label text, never which curve is in front.
             bands = []
             prev_label = None
             for i, label in present:
                 if prev_label is None:
-                    band = pm_data[label]
+                    band = full[label]
                     rng = f"0–{label}"
                 else:
-                    band = pm_data[label] - pm_data[prev_label]
+                    band = full[label] - full[prev_label]
                     rng = f"{prev_label}–{label}"
                 bands.append((i, rng, band))
                 prev_label = label
-            for i, rng, band in sorted(bands, key=lambda t: -float(np.nanmean(t[2]))):
-                avg = float(np.nanmean(band))
+            for i, rng, band in sorted(bands, key=lambda t: -means.mean(t[2])):
+                shown = band.loc[mask]
                 color = cmap[i % len(cmap)]
-                ax.fill_between(x, 0, band, color=color, alpha=0.30)
+                ax.fill_between(x, 0, shown, color=color, alpha=0.30)
                 # Spell out "mean" (rather than "μ") so it isn't mistaken for the
                 # µ in µg/m³ already shown on the y-axis.
                 ax.plot(
                     x,
-                    band,
+                    shown,
                     color=color,
                     lw=1.8,
-                    label=f"{rng} (mean {avg:.2g} {unit})",
+                    label=means.add(rng, band, unit, ".2g"),
                 )
 
         ax.set_ylabel(f"P{dchar}, {unit}")
@@ -168,6 +181,8 @@ class PMBandsTab(_PlotTab):
             mdates.ConciseDateFormatter(mdates.AutoDateLocator())
         )
         ax.legend(loc="upper right")
+        self._legend_means = means  # Matplotlib keeps the callback weakly
+        means.attach()
 
     def refresh(self) -> None:
         """Recompute and redraw the stacked PM bands."""
