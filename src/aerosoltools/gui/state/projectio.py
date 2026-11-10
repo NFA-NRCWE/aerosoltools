@@ -37,7 +37,7 @@ FORMAT = "aerosoltools-project"
 #: changes in a way older loaders can't read as-is, and add a step to
 #: ``_MIGRATIONS`` (keyed by the *source* version) that upgrades a manifest of
 #: the previous version to the new one.
-VERSION = 2
+VERSION = 3
 
 
 def _migrate_v1_to_v2(manifest: dict) -> dict:
@@ -50,9 +50,24 @@ def _migrate_v1_to_v2(manifest: dict) -> dict:
     return manifest
 
 
+def _migrate_v2_to_v3(manifest: dict) -> dict:
+    """v2 → v3: the attention marker's state (GitHub #45).
+
+    Datasets gain ``load_warnings``, ``notes`` and ``dismissed``. A project
+    saved before the marker existed starts with its time-shift check
+    dismissed: every one of its datasets would otherwise be flagged at once,
+    though the user may well have checked the timing already.
+    """
+    for entry in manifest.get("datasets", []):
+        entry.setdefault("load_warnings", [])
+        entry.setdefault("notes", [])
+        entry.setdefault("dismissed", ["time_shift"])
+    return manifest
+
+
 #: Ordered upgrade steps keyed by the manifest version they upgrade *from*. Each
 #: takes a manifest of that version and returns one a single version newer.
-_MIGRATIONS = {1: _migrate_v1_to_v2}
+_MIGRATIONS = {1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3}
 
 
 def _migrate_manifest(manifest: dict) -> dict:
@@ -215,6 +230,9 @@ def _manifest(project: Project, theme: str) -> dict:
                 "psd_fits": _dump_psd_fits(ds.psd_fits),
                 "decay_fits": _dump_decay_fits(ds.decay_fits),
                 "activity_colors": dict(ds.activity_colors),
+                "load_warnings": list(ds.load_warnings),
+                "notes": list(ds.notes),
+                "dismissed": sorted(ds.dismissed),
             }
             for ds in project.datasets
         ],
@@ -372,6 +390,9 @@ def load_project(folder: str) -> tuple[Project, str]:
         ds.psd_fits = _load_psd_fits(entry.get("psd_fits", {}))
         ds.decay_fits = _load_decay_fits(entry.get("decay_fits", []))
         ds.activity_colors = dict(entry.get("activity_colors", {}) or {})
+        ds.load_warnings = list(entry.get("load_warnings", []) or [])
+        ds.notes = list(entry.get("notes", []) or [])
+        ds.dismissed = set(entry.get("dismissed", []) or [])
         # Restore the calibration spec/state and its uncalibrated baseline (the
         # pickled obj above already reflects the on/off state). Older projects
         # simply have none.

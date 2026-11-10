@@ -172,6 +172,13 @@ class Dataset:
         # activity name. Empty by default: each activity then auto-shades the
         # dataset's base colour; a user override is stored here and persisted.
         self.activity_colors: Dict[str, str] = {}
+        # Attention marker (GitHub #45; see gui/logic/attention.py): warnings
+        # the loader raised, notes from building this dataset (e.g. a join of
+        # recordings with different settings), and the keys of the items the
+        # user dismissed. All persisted with the project.
+        self.load_warnings: List[str] = []
+        self.notes: List[str] = []
+        self.dismissed: Set[str] = set()
 
     def touch(self) -> None:
         """Mark ``obj``'s data as changed, invalidating this dataset's cache.

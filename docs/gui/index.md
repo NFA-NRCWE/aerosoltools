@@ -96,6 +96,26 @@ asked to pick the loader from a list. One file usually becomes one dataset,
 though a file containing several measurement channels (a Ranger, say) becomes one
 dataset per channel.
 
+**The yellow "!"** at the right of a dataset means something about it still needs
+your decision. Hover over it to see what; click it for a list where each item has
+**Go to** (the place it is addressed) and **Dismiss** (you have checked it, or it
+does not apply — nothing in the data changes). An item also clears on its own
+once it is addressed, and the marker disappears when nothing is left. The items:
+
+| Item | For | Clears when |
+| --- | --- | --- |
+| Apply diffusion loss correction if relevant | size-resolved data | a correction is applied — or the data marked as corrected with no tubing ([Metadata](metadata.md#diffusion-loss-correction)) |
+| Set particle density if mass or PM results are used | size-resolved data still at 1.0 g/cm³ (not ELPI) | a density is set |
+| Ensure time shift is correct | every dataset | a time shift is applied (the total is kept as `time_shift_s` in the metadata) |
+| ELPI density changed in aerosoltools | a raw ELPI file recalculated for another density | dismissed |
+| Loaded with a warning: … | any warning the file raised on loading | dismissed |
+| The time series has gaps | missing stretches longer than five sampling intervals | dismissed |
+| Joined recordings with different … | a join of recordings with different serial numbers, densities, corrections or time shifts | dismissed |
+
+A dataset made from others — joined, combined, split or copied out — keeps every
+item still open on any of them. Dismissals are saved with the project; a project
+saved before the marker existed opens with its time-shift checks dismissed.
+
 **Drag a dataset** up or down the list to change the order of the datasets. The
 order is the one every tab, legend and the saved project uses.
 

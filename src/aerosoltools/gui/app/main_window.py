@@ -5,13 +5,14 @@ from __future__ import annotations
 import inspect
 import os
 import traceback
+import warnings
 from typing import List, Optional
 
 import pandas as pd
 
 from ...aerosol3d import Aerosol3d
 from ...intercomparison import combine_measurements, combine_size_ranges
-from ..logic import helpers
+from ..logic import attention, helpers
 from ..logic.adjustments import AdjustmentsBox
 from ..logic.loaders import (
     LOADERS,
@@ -221,6 +222,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.combine_ns_ops_requested.connect(self._combine_ns_ops)
         self.sidebar.color_requested.connect(self._set_dataset_color)
         self.sidebar.order_changed.connect(self._reorder_datasets)
+        self.sidebar.attention_goto.connect(self._attention_goto)
+        self.sidebar.attention_dismiss.connect(self._attention_dismiss)
 
         # Scroll the sidebar when the dock is dragged too narrow, instead of
         # enforcing a minimum width (which would freeze the splitter).
@@ -475,8 +478,19 @@ class MainWindow(QtWidgets.QMainWindow):
         kwargs = {}
         if "extra_data" in inspect.signature(loader).parameters:
             kwargs["extra_data"] = True
+        # Warnings the loader raises (e.g. an ELPI density other than 1) are kept
+        # for the dataset's attention marker rather than lost in the console.
+        self._load_warnings = []
         try:
-            obj = loader(path, **kwargs)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                obj = loader(path, **kwargs)
+            for w in caught:
+                text = str(w.message)
+                if issubclass(w.category, (UserWarning, RuntimeWarning)) and (
+                    text not in self._load_warnings
+                ):
+                    self._load_warnings.append(text)
         except Exception:
             QtWidgets.QMessageBox.critical(
                 self,
@@ -521,6 +535,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 instrument_key=instrument,
                 label=label,
             )
+            ds.load_warnings = list(getattr(self, "_load_warnings", []))
             self.project.add_dataset(ds)
             added.append(ds)
         return added
@@ -622,7 +637,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_sidebar()
 
     def _add_derived_dataset(
-        self, obj, instrument_key: str, label: str, remove_ids=(), source_files=()
+        self,
+        obj,
+        instrument_key: str,
+        label: str,
+        remove_ids=(),
+        source_files=(),
+        sources=(),
+        notes=(),
     ) -> Dataset:
         """Add a combined/derived dataset, optionally replacing some sources.
 
@@ -634,6 +656,10 @@ class MainWindow(QtWidgets.QMainWindow):
             source_files: Raw files behind the result (its constituents' files),
                 recorded so 'Save project' still archives them even though the
                 derived dataset itself has no single source file.
+            sources: The datasets it was made from: their open attention items
+                carry over (GitHub #45).
+            notes: Attention notes about how it was made (e.g. a join of
+                recordings whose settings differ).
 
         Returns:
             Dataset: The newly added dataset.
@@ -647,6 +673,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         # De-duplicate while preserving order so the raw archive has each file once.
         ds.contributing_files = list(dict.fromkeys(source_files))
+        attention.inherit(ds, sources)
+        ds.notes = list(dict.fromkeys([*ds.notes, *notes]))
         self.project.datasets.append(ds)
         self.project._apply_activities(ds)  # project the shared tasks onto it
         self.project.assign_color(ds)  # give it a stable plot colour
@@ -689,7 +717,11 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             return
         new = self._add_derived_dataset(
-            piece, ds.instrument_key, label, source_files=ds.contributing_files
+            piece,
+            ds.instrument_key,
+            label,
+            source_files=ds.contributing_files,
+            sources=[ds],
         )
         self._inherit_activity_scopes(ds.id, new.id)
 
@@ -746,6 +778,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 f"{ds.label} ({i})",
                 remove_ids=[ds.id] if i == 1 else (),  # drop the original once
                 source_files=ds.contributing_files,
+                sources=[ds],
             )
             self._inherit_activity_scopes(ds.id, new.id)
         # The original was removed by list surgery (not remove_dataset), so purge
@@ -822,6 +855,8 @@ class MainWindow(QtWidgets.QMainWindow):
             f"{ds.instrument_key} (combined)",
             remove_ids=[d.id for d in group],
             source_files=raw_files,
+            sources=group,
+            notes=attention.join_notes(group),
         )
 
     def _combine_ns_ops(self) -> None:
@@ -863,18 +898,41 @@ class MainWindow(QtWidgets.QMainWindow):
             "Combined",
             f"{ds_a.label} + {ds_b.label} (combined)",
             source_files=ds_a.contributing_files + ds_b.contributing_files,
+            sources=[ds_a, ds_b],
         )
 
     def _refresh_sidebar(self) -> None:
-        """Mirror the current datasets and active id into the sidebar."""
-        self.sidebar.set_datasets(self.project.datasets, self.project.active_id)
+        """Mirror the datasets, the active id and their open items into the sidebar."""
+        self.sidebar.set_datasets(
+            self.project.datasets,
+            self.project.active_id,
+            attention={ds.id: attention.open_items(ds) for ds in self.project.datasets},
+        )
+
+    def _attention_goto(self, ds_id: int, target: str) -> None:
+        """Open the place an attention item is addressed (GitHub #45)."""
+        self.set_active_dataset(ds_id)
+        if target == attention.GOTO_TIME_SHIFT:
+            self.tabs.select_text(attention.GOTO_TIME_SERIES)
+            self.adjust_box.shift_value.setFocus()
+            self.adjust_box.shift_value.selectAll()
+        else:
+            self.tabs.select_text(target)
+
+    def _attention_dismiss(self, ds_id: int, key: str) -> None:
+        """Dismiss one attention item on a dataset."""
+        ds = self.project.get(ds_id)
+        if ds is None:
+            return
+        ds.dismissed.add(key)
+        self._refresh_sidebar()
 
     def _reorder_datasets(self, ids) -> None:
         """Adopt the order the datasets were dragged into, everywhere."""
         self.project.reorder(ids)
-        # Deferred: the sidebar is still finishing the drop that emitted this.
-        QtCore.QTimer.singleShot(0, self._refresh_sidebar)
-        self.refresh_all(reset_view=False)
+        # Deferred (refresh_all also rebuilds the sidebar): the list is still
+        # finishing the drop that emitted this.
+        QtCore.QTimer.singleShot(0, lambda: self.refresh_all(reset_view=False))
 
     def _shape_sig(self) -> str:
         """Tab-set signature for the active dataset ("1d" / "2d" / "3d")."""
@@ -1169,6 +1227,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 tab.refresh()
             except Exception:
                 traceback.print_exc()
+        # A refresh follows most data changes (a correction applied, a shift,
+        # a density): bring the attention markers up to date with them.
+        self._refresh_sidebar()
 
     def _sync_header(self) -> None:
         """Refresh the bottom status line for the active dataset."""
