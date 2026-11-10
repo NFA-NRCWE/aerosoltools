@@ -16,6 +16,7 @@ paths are reconstructed relative to the folder's *current* location on load.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pickle
@@ -149,37 +150,13 @@ def _restore_summary_state(state) -> dict:
     return {"active_kind": state.get("active_kind"), "cache": entries}
 
 
-def save_project(project: Project, folder: str, theme: str = "dark") -> None:
-    """Write ``project`` into ``folder`` (created if needed).
+def _manifest(project: Project, theme: str) -> dict:
+    """The manifest's content, without the file paths :func:`save_project` adds.
 
-    Every raw file behind any dataset — including the constituent files of a
-    combined/derived dataset — is copied into ``raw_data/`` (de-duplicated), so
-    the saved folder always contains the full set of sources used in the
-    analysis and the work can be reassessed or recreated from it.
+    Everything in a saved project except the pickled data themselves, so it
+    doubles as the basis of :func:`project_fingerprint`.
     """
-    os.makedirs(folder, exist_ok=True)
-    raw_dir = os.path.join(folder, RAW_DIR)
-    ds_dir = os.path.join(folder, DS_DIR)
-    os.makedirs(raw_dir, exist_ok=True)
-    os.makedirs(ds_dir, exist_ok=True)
-
-    # Copy each unique raw file once; map absolute path -> its relative copy.
-    copied: dict[str, str] = {}
-
-    def _copy_raw(path: Optional[str]) -> Optional[str]:
-        if not path:
-            return None
-        abspath = os.path.abspath(path)
-        if abspath in copied:
-            return copied[abspath]
-        if not os.path.exists(abspath):
-            return None
-        rel = f"{RAW_DIR}/{len(copied)}_{os.path.basename(abspath)}"
-        shutil.copy2(abspath, os.path.join(folder, rel))
-        copied[abspath] = rel
-        return rel
-
-    manifest = {
+    return {
         "format": FORMAT,
         "version": VERSION,
         "name": project.name,
@@ -228,8 +205,76 @@ def save_project(project: Project, folder: str, theme: str = "dark") -> None:
         ],
         # Per-plot concentration-threshold (OEL) overlays, keyed by tab tag.
         "plot_thresholds": getattr(project, "plot_thresholds", {}),
-        "datasets": [],
+        "datasets": [
+            {
+                "label": ds.label,
+                "instrument_key": ds.instrument_key,
+                "color": ds.color,
+                "calibration": ds.calibration,
+                "calibration_enabled": ds.calibration_enabled,
+                "psd_fits": _dump_psd_fits(ds.psd_fits),
+                "decay_fits": _dump_decay_fits(ds.decay_fits),
+                "activity_colors": dict(ds.activity_colors),
+            }
+            for ds in project.datasets
+        ],
     }
+
+
+def project_fingerprint(project: Project) -> str:
+    """A digest of everything Save project writes, for unsaved-change tracking.
+
+    The manifest content plus, per dataset, its id (adds/removes/reorders), its
+    data generation (every data-changing mutation bumps it) and the few
+    metadata fields edited without one (the measurement label). Two equal
+    fingerprints mean nothing worth saving changed in between (GitHub #44).
+    """
+    state = _manifest(project, theme="")
+    # Selecting another dataset is not an edit worth a "save changes?" prompt.
+    state.pop("active_index", None)
+    state["data"] = [
+        [
+            ds.id,
+            ds.generation,
+            (getattr(ds.obj, "metadata", None) or {}).get("measurement"),
+        ]
+        for ds in project.datasets
+    ]
+    text = json.dumps(state, sort_keys=True, default=str)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def save_project(project: Project, folder: str, theme: str = "dark") -> None:
+    """Write ``project`` into ``folder`` (created if needed).
+
+    Every raw file behind any dataset — including the constituent files of a
+    combined/derived dataset — is copied into ``raw_data/`` (de-duplicated), so
+    the saved folder always contains the full set of sources used in the
+    analysis and the work can be reassessed or recreated from it.
+    """
+    os.makedirs(folder, exist_ok=True)
+    raw_dir = os.path.join(folder, RAW_DIR)
+    ds_dir = os.path.join(folder, DS_DIR)
+    os.makedirs(raw_dir, exist_ok=True)
+    os.makedirs(ds_dir, exist_ok=True)
+
+    # Copy each unique raw file once; map absolute path -> its relative copy.
+    copied: dict[str, str] = {}
+
+    def _copy_raw(path: Optional[str]) -> Optional[str]:
+        if not path:
+            return None
+        abspath = os.path.abspath(path)
+        if abspath in copied:
+            return copied[abspath]
+        if not os.path.exists(abspath):
+            return None
+        rel = f"{RAW_DIR}/{len(copied)}_{os.path.basename(abspath)}"
+        shutil.copy2(abspath, os.path.join(folder, rel))
+        copied[abspath] = rel
+        return rel
+
+    manifest = _manifest(project, theme)
 
     for i, ds in enumerate(project.datasets):
         raw_rel = _copy_raw(ds.source_path)
@@ -255,20 +300,12 @@ def save_project(project: Project, folder: str, theme: str = "dark") -> None:
             with open(os.path.join(folder, cal_rel), "wb") as fh:
                 pickle.dump(ds._cal_baseline, fh, protocol=pickle.HIGHEST_PROTOCOL)
 
-        manifest["datasets"].append(
+        manifest["datasets"][i].update(
             {
-                "label": ds.label,
-                "instrument_key": ds.instrument_key,
                 "raw": raw_rel,
                 "contributing": contributing,
                 "pickle": pkl_rel,
-                "color": ds.color,
-                "calibration": ds.calibration,
-                "calibration_enabled": ds.calibration_enabled,
                 "calibration_baseline": cal_rel,
-                "psd_fits": _dump_psd_fits(ds.psd_fits),
-                "decay_fits": _dump_decay_fits(ds.decay_fits),
-                "activity_colors": dict(ds.activity_colors),
             }
         )
 

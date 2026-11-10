@@ -31,6 +31,7 @@ from ..view.exposure_limit_picker import (
 )
 from ..view.metric_picker import MetricPickerDialog, default_keys, metric_catalog
 from ..view.models import PandasTableModel
+from ..view.numbers import parse_number
 from ._base import _export_table, _tune_table
 
 
@@ -649,11 +650,8 @@ class SummaryTab(QtWidgets.QWidget):
 
     @staticmethod
     def _to_float(text: str, default: float) -> float:
-        """Parse ``text`` as a float, returning ``default`` on failure."""
-        try:
-            return float(text.strip())
-        except (ValueError, AttributeError):
-            return default
+        """Parse ``text`` as a float (decimal point or comma), else ``default``."""
+        return parse_number(text, default)
 
     # -- dataset list sync -------------------------------------------------
     def _sync_datasets(self) -> None:

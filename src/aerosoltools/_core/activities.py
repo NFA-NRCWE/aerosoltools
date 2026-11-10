@@ -51,10 +51,13 @@ def _mask_to_periods(mask: pd.Series) -> List[Period]:
     return list(zip(starts, ends))
 
 
-def _merge_periods(periods: List[Period]) -> List[Period]:
-    """Sort periods and merge those that overlap or touch."""
+def _merge_periods(periods) -> List[Period]:
+    """Sort periods and merge those that overlap or touch.
+
+    Shared with the GUI's project-level activity registry.
+    """
     merged: List[Period] = []
-    for start, end in sorted(periods):
+    for start, end in sorted((pd.Timestamp(s), pd.Timestamp(e)) for s, e in periods):
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:

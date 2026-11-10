@@ -31,6 +31,7 @@ from ..._core import decay as _decay
 from ..._core._sampling import time_weighted_mean
 from ..logic import helpers
 from ..qt import QtCore, QtWidgets
+from ..view.numbers import parse_number
 from ._base import _export_table, _PlotTab
 
 #: Fraction metrics that need a cut-off diameter alongside the kind.
@@ -161,14 +162,23 @@ def _fmt_pm(value, err, conv: float = 1.0) -> str:
     return text
 
 
-def _fmt_time(ts) -> str:
-    """Render a timestamp as ``HH:MM:SS`` (date dropped for compactness)."""
+def _fmt_time(ts, fmt: str = "%H:%M:%S") -> str:
+    """Render a timestamp as ``HH:MM:SS`` (the compact form of the fields)."""
     if ts is None:
         return ""
     try:
-        return pd.Timestamp(ts).strftime("%H:%M:%S")
+        return pd.Timestamp(ts).strftime(fmt)
     except (ValueError, TypeError):
         return ""
+
+
+def _fmt_datetime(ts) -> str:
+    """Render a timestamp with its date, for the results table and its export.
+
+    A table row must say *which* day an emission started: regions on different
+    days are otherwise indistinguishable (GitHub #44).
+    """
+    return _fmt_time(ts, "%Y-%m-%d %H:%M:%S")
 
 
 class DecayTab(_PlotTab):
@@ -575,14 +585,8 @@ class DecayTab(_PlotTab):
 
     @staticmethod
     def _to_float(text: str, default=None):
-        """Parse a field as a float, returning ``default`` when blank/invalid."""
-        text = text.strip()
-        if not text:
-            return default
-        try:
-            return float(text)
-        except ValueError:
-            return default
+        """Parse a field as a float (decimal point or comma), else ``default``."""
+        return parse_number(text, default)
 
     # -- fit-spec access --------------------------------------------------
     @property
@@ -1249,20 +1253,20 @@ class DecayTab(_PlotTab):
         text = text.strip()
         if not text:
             return None
+        # A time alone is on the region's date. Checked first: pandas would
+        # otherwise read "14:55:00" as 14:55 *today*.
+        for fmt in ("%H:%M:%S", "%H:%M"):
+            try:
+                t = pd.to_datetime(text, format=fmt).time()
+            except (ValueError, TypeError):
+                continue
+            return pd.Timestamp(pd.Timestamp(ref).date()).replace(
+                hour=t.hour, minute=t.minute, second=t.second
+            )
         try:
             return pd.Timestamp(text)
         except (ValueError, TypeError):
-            pass
-        try:
-            t = pd.Timestamp(text).time()
-        except (ValueError, TypeError):
-            try:
-                t = pd.to_datetime(text, format="%H:%M:%S").time()
-            except (ValueError, TypeError):
-                return None
-        return pd.Timestamp(pd.Timestamp(ref).date()).replace(
-            hour=t.hour, minute=t.minute, second=t.second
-        )
+            return None
 
     def _select(self, index) -> None:
         """Select a fit by index (or None to deselect) and reload its fields."""
@@ -1807,8 +1811,8 @@ class DecayTab(_PlotTab):
             "metric": res.get("metric", ""),
             "rstart": "",  # filled from the spec window in _table_rows
             "rend": "",
-            "t0": _fmt_time(t0_ts),
-            "tp": _fmt_time(res.get("peak_time")),
+            "t0": _fmt_datetime(t0_ts),
+            "tp": _fmt_datetime(res.get("peak_time")),
             "model": res["model"].replace("_", " "),
             "n": str(res.get("n_points", "")),
             "r2": f"{res['r_squared']:.4f}",
@@ -1840,8 +1844,8 @@ class DecayTab(_PlotTab):
             mode = _FIT_MODES[self._fit_mode(spec)]
             base = self._row_cells(res, str(i + 1), "", None)
             base["mode"] = _with_bound_note(mode, res)
-            base["rstart"] = _fmt_time(start)
-            base["rend"] = _fmt_time(end)
+            base["rstart"] = _fmt_datetime(start)
+            base["rend"] = _fmt_datetime(end)
             if res is not None:
                 unit = self._display_unit(self._build_metric(), res.get("unit", unit))
             rows.append(base)
@@ -1850,8 +1854,8 @@ class DecayTab(_PlotTab):
                 note = "excluded (R²<0.5)" if excluded else ""
                 cells = self._row_cells(bres, f"{i + 1}·bin", f"{mid:g}", note)
                 cells["mode"] = _with_bound_note(mode, bres)
-                cells["rstart"] = _fmt_time(start)
-                cells["rend"] = _fmt_time(end)
+                cells["rstart"] = _fmt_datetime(start)
+                cells["rend"] = _fmt_datetime(end)
                 rows.append(cells)
             if bins:
                 summary = self._bin_sum_result(i, spec)
@@ -1863,8 +1867,8 @@ class DecayTab(_PlotTab):
                         "",
                     )
                     cells["mode"] = _with_bound_note(mode, summary)
-                    cells["rstart"] = _fmt_time(start)
-                    cells["rend"] = _fmt_time(end)
+                    cells["rstart"] = _fmt_datetime(start)
+                    cells["rend"] = _fmt_datetime(end)
                     # The sum of exponentials with different rate constants is
                     # not an exponential, so no single rate describes the summed
                     # curve. Left blank rather than filled with a number that

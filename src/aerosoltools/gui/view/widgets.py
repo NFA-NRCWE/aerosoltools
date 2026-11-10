@@ -24,6 +24,7 @@ from .exposure_limit_picker import (
     record_limit,
     short_term_name,
 )
+from .numbers import parse_number
 
 #: Line styles of a substance's limits: the 8-hour limit dashed, the
 #: short-term limit dotted (a typed threshold is dashed too).
@@ -268,9 +269,8 @@ class ThresholdControls(QtWidgets.QWidget):
             return self._linked_lines(unit, metrics)
         if not self.enable.isChecked():
             return []
-        try:
-            value = float(self.value.text().strip())
-        except ValueError:
+        value = parse_number(self.value.text())
+        if value is None:
             return []
         label = self.legend_text() or f"Threshold ({value:g})"
         return [{"value": value, "label": label, "linestyle": TWA_STYLE}]

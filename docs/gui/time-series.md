@@ -55,6 +55,11 @@ The marked period appears shaded, and the task joins the **Activities** list on
 the right. One task can have as many separate occurrences as you like; they are
 all reported together.
 
+**Several regions at once:** hold **Shift** and drag each region in turn. They
+stay lightly shaded while you go; release **Shift** and you are asked for the
+task's name once, for all of them. Regions that overlap or touch become one
+period. **Esc** discards the regions still waiting for a name.
+
 A new task applies to the **active dataset only**. That is deliberate — you often
 mark on the instrument where the event is clearest. To share it:
 

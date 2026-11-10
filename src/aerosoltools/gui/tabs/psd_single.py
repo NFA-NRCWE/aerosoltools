@@ -20,6 +20,7 @@ from ...aerosol3d import Aerosol3d
 from ..logic import helpers
 from ..qt import QtCore, QtWidgets
 from ..state.fit_specs import PsdFitSpec
+from ..view.numbers import normalise_decimal, parse_number
 from . import _psddraw as draw
 from . import _psdfit as fit
 from ._base import _active_color_cycle, _PlotTab
@@ -467,9 +468,10 @@ class SinglePSDTab(_PlotTab):
         modes = []
         for r in range(self.modes_table.rowCount()):
             try:
-                mu = float(self.modes_table.item(r, _COL_MU).text())
-                sigma = float(self.modes_table.item(r, _COL_SIGMA).text())
-                peak = float(self.modes_table.item(r, _COL_PEAK).text())
+                mu, sigma, peak = (
+                    float(normalise_decimal(self.modes_table.item(r, col).text()))
+                    for col in (_COL_MU, _COL_SIGMA, _COL_PEAK)
+                )
             except (TypeError, ValueError, AttributeError):
                 continue
             bind_item = self.modes_table.item(r, _COL_BIND)
@@ -495,10 +497,7 @@ class SinglePSDTab(_PlotTab):
             self.fit_status.setText("No size-resolved dataset to fit.")
             return
         act = self._current_task()
-        try:
-            tol = float(self.tolerance.text())
-        except ValueError:
-            tol = 10.0
+        tol = parse_number(self.tolerance.text(), 10.0)
         new, message = fit.run_fit(
             obj,
             act,

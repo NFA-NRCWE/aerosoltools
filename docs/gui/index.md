@@ -96,6 +96,9 @@ asked to pick the loader from a list. One file usually becomes one dataset,
 though a file containing several measurement channels (a Ranger, say) becomes one
 dataset per channel.
 
+**Drag a dataset** up or down the list to change the order of the datasets. The
+order is the one every tab, legend and the saved project uses.
+
 Once loaded, the sidebar buttons cover the rest:
 
 | Button | What it does |
@@ -159,6 +162,10 @@ theme it was saved with.
 
 Save the project when you want to continue later. Use the export buttons
 described next when you want results out of the app.
+
+While there are changes the project has not saved, the window title shows a
+**\***. Closing the window — or starting a new project, or opening another —
+then asks whether to **Save**, **Don't save** or **Cancel**.
 
 ## Getting results out
 

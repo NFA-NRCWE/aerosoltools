@@ -15,6 +15,7 @@ import numpy as np
 from ..logic import calibration as calib
 from ..logic import helpers
 from ..qt import QtWidgets
+from ..view.numbers import parse_number
 
 #: Metadata keys shown via the dedicated size-bin table instead of a raw dump.
 _BIN_KEYS = {"bin_edges", "bin_mids"}
@@ -400,14 +401,8 @@ class MetadataTab(QtWidgets.QWidget):
 
     @staticmethod
     def _to_float(text: str):
-        """Parse a field as a float, returning None when blank or invalid."""
-        text = text.strip()
-        if not text:
-            return None
-        try:
-            return float(text)
-        except ValueError:
-            return None
+        """Parse a field as a float (decimal point or comma), None when blank."""
+        return parse_number(text)
 
     # -- rendering ---------------------------------------------------------
     def refresh(self) -> None:

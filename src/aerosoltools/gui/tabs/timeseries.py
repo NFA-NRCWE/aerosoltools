@@ -11,6 +11,7 @@ from ..._core import _shading
 from ..logic import exposure_limits, helpers
 from ..logic import periods as period_text
 from ..qt import QtCore, QtGui, QtWidgets
+from ..view.numbers import parse_number
 from ..view.widgets import ThresholdControls
 from ._base import _PlotTab
 
@@ -570,6 +571,15 @@ class TimeSeriesTab(_PlotTab):
         )
         self._span.set_active(False)
 
+        # Shift + drag marks several regions for one task (GitHub #44): they
+        # are shaded while pending, and releasing Shift names them all at once.
+        self._pending_spans: list = []
+        self._pending_patches: list = []
+        self._shift_poll = QtCore.QTimer(self)
+        self._shift_poll.setInterval(100)
+        self._shift_poll.timeout.connect(self._poll_shift)
+        self.canvas.mpl_connect("key_press_event", self._on_key)
+
     def attach_adjust_controls(self, adjust_box) -> None:
         """Embed the shared "Data adjustments" box atop the left column.
 
@@ -589,6 +599,8 @@ class TimeSeriesTab(_PlotTab):
         self.mark_mode.setText("Marking" if active else "Mark activities")
         if active:
             self._set_toggle(self.extract_mode, False)  # the two modes are exclusive
+        else:
+            self._discard_pending()
         self._sync_span_active()
 
     def _toggle_extract_mode(self) -> None:
@@ -636,15 +648,62 @@ class TimeSeriesTab(_PlotTab):
         start = pd.Timestamp(mdates.num2date(xmin)).tz_localize(None)
         end = pd.Timestamp(mdates.num2date(xmax)).tz_localize(None)
 
+        # With Shift held, collect the region and wait for more; a plain drag
+        # (with regions pending) ends the batch with this region included.
+        self._pending_spans.append((start, end))
+        if self._shift_down():
+            self._pending_patches.append(
+                self.ax.axvspan(start, end, color="tab:red", alpha=0.18, lw=0)
+            )
+            self.canvas.draw_idle()
+            self._shift_poll.start()
+            return
+        self._finish_pending()
+
+    @staticmethod
+    def _shift_down() -> bool:
+        """True while Shift is physically held (queried, not from an event)."""
+        mods = QtWidgets.QApplication.queryKeyboardModifiers()
+        return bool(mods & QtCore.Qt.ShiftModifier)
+
+    def _poll_shift(self) -> None:
+        """Name the pending regions once Shift is released."""
+        if not self._shift_down():
+            self._finish_pending()
+
+    def _on_key(self, event) -> None:
+        """Esc discards regions still waiting for a name."""
+        if event.key == "escape" and self._pending_spans:
+            self._discard_pending()
+
+    def _discard_pending(self) -> None:
+        """Forget the pending Shift-marked regions and remove their shading."""
+        self._shift_poll.stop()
+        self._pending_spans = []
+        for patch in self._pending_patches:
+            try:
+                patch.remove()
+            except (ValueError, NotImplementedError):
+                pass  # already gone with an axis redraw
+        self._pending_patches = []
+        self.canvas.draw_idle()
+
+    def _finish_pending(self) -> None:
+        """Ask once for a task name and mark every pending region with it."""
+        spans = list(self._pending_spans)
+        self._discard_pending()
+        if not spans:
+            return
         # Offer existing tasks (pick one to add another occurrence) plus a new
         # default name. The combo is editable so a brand-new name can be typed.
         existing = self.main.project.user_activities()
         default = f"Task {len(existing) + 1}"
         items = existing + [default]
+        what = "this region" if len(spans) == 1 else f"these {len(spans)} regions"
         name, ok = QtWidgets.QInputDialog.getItem(
             self,
             "Mark task",
-            "Pick an existing task to add another occurrence, or type a new name:",
+            f"Pick an existing task to add {what} to, or type a new name:",
             items,
             len(items) - 1,  # preselect the new default
             True,  # editable
@@ -656,7 +715,7 @@ class TimeSeriesTab(_PlotTab):
         # keeps that task's current scope.
         active_id = self.main.project.active_id
         scope = {active_id} if active_id is not None else None
-        self.main.project.add_activity(name.strip(), start, end, scope=scope)
+        self.main.project.add_activity_periods(name.strip(), spans, scope=scope)
         # Keep the current zoom/pan so the view does not snap back after marking.
         self.main.refresh_all(reset_view=False)
 
@@ -939,13 +998,7 @@ class TimeSeriesTab(_PlotTab):
 
     def _cap(self, edit) -> float | None:
         """Parse a Y-axis cap field, returning None when blank or invalid."""
-        text = edit.text().strip()
-        if not text:
-            return None
-        try:
-            return float(text)
-        except ValueError:
-            return None
+        return parse_number(edit.text())
 
     def _plot_on(self, ax) -> None:
         """Draw the currently selected series onto ``ax`` (no view/cap logic)."""

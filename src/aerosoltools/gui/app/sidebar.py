@@ -33,6 +33,8 @@ class DatasetSidebar(QtWidgets.QWidget):
     join_requested = QtCore.pyqtSignal(int)
     combine_ns_ops_requested = QtCore.pyqtSignal()
     color_requested = QtCore.pyqtSignal(int)
+    #: The dataset ids in their new order, after the user dragged one.
+    order_changed = QtCore.pyqtSignal(list)
 
     def __init__(self, parent=None):
         """Build the add / list / rename / remove / combine controls."""
@@ -53,6 +55,12 @@ class DatasetSidebar(QtWidgets.QWidget):
         self.list.setWordWrap(True)
         self.list.setUniformItemSizes(False)
         self.list.itemSelectionChanged.connect(self._on_select)
+        # Drag a dataset to reorder the project (GitHub #44); the order is the
+        # one every tab, legend and the saved project use.
+        self.list.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
+        self.list.setDefaultDropAction(QtCore.Qt.MoveAction)
+        self.list.setToolTip("Drag a dataset to change the order of the datasets.")
+        self.list.model().rowsMoved.connect(self._emit_order)
         layout.addWidget(self.list, stretch=1)
 
         row = QtWidgets.QHBoxLayout()
@@ -181,3 +189,10 @@ class DatasetSidebar(QtWidgets.QWidget):
         ds_id = self._selected_id()
         if ds_id is not None:
             self.color_requested.emit(ds_id)
+
+    def _emit_order(self, *_args) -> None:
+        """Emit :attr:`order_changed` with the ids in their dragged order."""
+        ids = [
+            int(self.list.item(row).data(_ID_ROLE)) for row in range(self.list.count())
+        ]
+        self.order_changed.emit(ids)

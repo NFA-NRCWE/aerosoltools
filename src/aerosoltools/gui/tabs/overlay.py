@@ -21,6 +21,7 @@ from ..._core.metrics import _CANONICAL_METRICS as _ENV_METRICS
 from ..._core.metrics import BASIS_QUANTITY, QUANTITY_BASIS, canonical_metric_for
 from ..logic import exposure_limits, helpers
 from ..qt import QtCore, QtWidgets
+from ..view.numbers import parse_number
 from ..view.widgets import ThresholdControls, WheelLineEdit
 from . import _autoscale
 from ._base import _active_color_cycle, _PlotTab
@@ -804,13 +805,7 @@ class OverlayTab(_PlotTab):
 
     def _cap(self, edit) -> float | None:
         """Parse an axis-limit field, returning None when blank or invalid."""
-        text = edit.text().strip()
-        if not text:
-            return None
-        try:
-            return float(text)
-        except ValueError:
-            return None
+        return parse_number(edit.text())
 
     # -- rendering ---------------------------------------------------------
     def refresh(self) -> None:

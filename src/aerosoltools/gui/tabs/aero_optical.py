@@ -21,6 +21,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize
 
 from ..qt import QtWidgets
+from ..view.numbers import parse_number
 from ._base import _PlotTab
 
 _CMAP = "jet"  # match the 2-D heatmaps
@@ -220,13 +221,7 @@ class AeroOpticalTab(_PlotTab):
     @staticmethod
     def _typed(edit) -> float | None:
         """Parse a limit field, or None when blank/unparseable."""
-        text = edit.text().strip().replace(",", ".")
-        if not text:
-            return None
-        try:
-            return float(text)
-        except ValueError:
-            return None
+        return parse_number(edit.text())
 
     def _on_scale_mode(self) -> None:
         """Scale mode changed: re-enable the fields and rescale."""

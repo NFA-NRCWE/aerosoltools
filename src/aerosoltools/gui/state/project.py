@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
+from ..._core.activities import _merge_periods
 from ..logic import helpers
 from .derived_cache import DerivedCache
 from .fit_specs import PsdFitSpec
@@ -46,20 +47,6 @@ DEFAULT_PALETTE = [
     "#bcbd22",
     "#17becf",
 ]
-
-
-def _merge_periods(periods: List[Period]) -> List[Period]:
-    """Sort periods and merge any that overlap or touch."""
-    ordered = sorted(
-        ((pd.Timestamp(s), pd.Timestamp(e)) for s, e in periods), key=lambda p: p[0]
-    )
-    merged: List[Period] = []
-    for start, end in ordered:
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
-    return merged
 
 
 def _intersect_periods(groups: List[List[Period]]) -> List[Period]:
@@ -285,6 +272,17 @@ class Project:
                 return i
         return -1
 
+    def reorder(self, ids) -> None:
+        """Put the datasets in the order of ``ids`` (GitHub #44).
+
+        The project's order is the one every tab, legend and the saved project
+        use. Unknown ids are ignored and any dataset missing from ``ids`` keeps
+        its place at the end, so a partial list can never drop a dataset.
+        """
+        by_id = {d.id: d for d in self.datasets}
+        ordered = [by_id.pop(i) for i in ids if i in by_id]
+        self.datasets = ordered + [d for d in self.datasets if d.id in by_id]
+
     def add_dataset(self, ds: Dataset) -> Dataset:
         """Append a dataset, projecting the shared activities onto it."""
         self.datasets.append(ds)
@@ -378,6 +376,23 @@ class Project:
         periods = list(self.activities.get(name, []))
         periods.append((pd.Timestamp(start), pd.Timestamp(end)))
         self.set_activity_periods(name, periods)
+
+    def add_activity_periods(
+        self, name: str, periods, scope: Optional[Set[int]] = None
+    ) -> None:
+        """Add several occurrences to a task at once (GitHub #44).
+
+        Periods that overlap or touch -- among the new ones or with the task's
+        existing ones -- are merged into one, as marking a task twice adds to
+        it. ``scope`` is as for :meth:`add_activity`.
+        """
+        if name not in self.activities:
+            self.activity_scopes[name] = None if scope is None else set(scope)
+        merged = _merge_periods(
+            list(self.activities.get(name, []))
+            + [(pd.Timestamp(s), pd.Timestamp(e)) for s, e in periods]
+        )
+        self.set_activity_periods(name, merged)
 
     def set_activity_periods(
         self, name: str, periods, scope: Optional[Set[int]] = None

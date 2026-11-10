@@ -73,7 +73,7 @@ The fields above the plot can also be typed into directly:
 | **P₀** | Background concentration — a starting guess, unless **Lock** is ticked (below). |
 | **Peak** | Concentration at source-off — a starting guess. |
 | **Rate (1/h)** | First-order-equivalent loss rate. |
-| **Emission start** | When the source started — `HH:MM:SS` or a full timestamp, or drag the green line. |
+| **Emission start** | When the source started — `HH:MM:SS` (taken on the region's date) or a full date and time, or drag the green line. |
 | **Source-off** | When the source stopped, at the peak — or drag the red line. |
 
 Then:
@@ -159,7 +159,8 @@ decay easier to judge by eye.
 
 ## The results table
 
-One row per fit (plus one per size bin, if enabled), with the region and timing,
+One row per fit (plus one per size bin, if enabled), with the region and timing
+(as full dates and times, so fits on different days stay apart),
 the model used, the number of points, R² for the whole curve and for the decay
 part alone, and the fitted background, peak, decay rate, emission rate,
 first-order loss and half-life.

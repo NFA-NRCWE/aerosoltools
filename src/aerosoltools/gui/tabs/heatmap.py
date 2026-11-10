@@ -6,6 +6,7 @@ import traceback
 
 from ..logic import exposure_limits, helpers
 from ..qt import QtCore, QtWidgets
+from ..view.numbers import parse_number
 from ..view.widgets import ThresholdControls
 from ._base import _PlotTab
 
@@ -102,13 +103,7 @@ class HeatmapTab(_PlotTab):
 
     def _cap(self, edit) -> float:
         """Return the field value, or 0.0 (which plot_timeseries reads as auto)."""
-        text = edit.text().strip()
-        if not text:
-            return 0.0
-        try:
-            return float(text)
-        except ValueError:
-            return 0.0
+        return parse_number(edit.text(), 0.0)
 
     def _plot_on(self, fig) -> bool:
         """Draw the total-conc + heatmap panels onto ``fig``.

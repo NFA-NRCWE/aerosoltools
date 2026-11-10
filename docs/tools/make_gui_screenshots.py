@@ -390,6 +390,7 @@ def capture_campaign(app, out_dir: str, theme_mode: str) -> list[str]:
         written.append(grab(win, out_dir, stem, f"({title})"))
 
     written.append(capture_combined_psd(app, win, out_dir))
+    win._mark_saved()  # a scripted capture has nothing to save
     win.close()
     return written
 
@@ -465,6 +466,7 @@ def capture_nanoscan(app, out_dir: str, theme_mode: str) -> list[str]:
     else:
         print("  !! tab not found: PSD")
 
+    win._mark_saved()  # a scripted capture has nothing to save
     win.close()
     return written
 
@@ -501,6 +503,7 @@ def capture_aps(app, out_dir: str, theme_mode: str) -> list[str]:
         out = grab(win, out_dir, "tab-aero-optical", f"({title})")
     else:
         print(f"  !! tab not found: {title} (is the APS file correlated?)")
+    win._mark_saved()  # a scripted capture has nothing to save
     win.close()
     return [out]
 

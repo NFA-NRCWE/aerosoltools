@@ -20,7 +20,7 @@ from ..logic.loaders import (
 )
 from ..qt import QtCore, QtGui, QtWidgets
 from ..state.project import Dataset, Project
-from ..state.projectio import load_project, save_project
+from ..state.projectio import load_project, project_fingerprint, save_project
 from ..tabs import (
     AeroOpticalTab,
     ComparisonPSDTab,
@@ -38,6 +38,7 @@ from ..tabs import (
 )
 from ..view import theme
 from ..view.assets import icon_path
+from ..view.numbers import use_decimal_point
 from ..view.widgets import (
     CombineInstrumentsDialog,
     JoinDatasetsDialog,
@@ -64,8 +65,10 @@ class MainWindow(QtWidgets.QMainWindow):
             path: Optional data file to open immediately.
             instrument: Optional loader name; guessed from the file name when None.
         """
+        # Decimal point in every number box, whatever the system locale (#44).
+        use_decimal_point()
         super().__init__()
-        self.setWindowTitle("aerosoltools viewer")
+        self.setWindowTitle("aerosoltools viewer[*]")
         self.resize(1340, 860)
         _icon = icon_path()
         if _icon:
@@ -88,6 +91,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._build_ui()
         self.setAcceptDrops(True)  # drag-and-drop data files onto the window
+        # Unsaved-change tracking: the fingerprint at the last save/open/new is
+        # compared with the current one; a "*" in the title shows the
+        # difference, and closing asks to save it (GitHub #44).
+        self._saved_fingerprint = project_fingerprint(self.project)
+        self._dirty_timer = QtCore.QTimer(self)
+        self._dirty_timer.setInterval(1500)
+        self._dirty_timer.timeout.connect(self._update_title)
+        self._dirty_timer.start()
 
         if path:
             self.load_file(path, instrument)
@@ -209,6 +220,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.join_requested.connect(self._join_same_instrument)
         self.sidebar.combine_ns_ops_requested.connect(self._combine_ns_ops)
         self.sidebar.color_requested.connect(self._set_dataset_color)
+        self.sidebar.order_changed.connect(self._reorder_datasets)
 
         # Scroll the sidebar when the dock is dragged too narrow, instead of
         # enforcing a minimum width (which would freeze the splitter).
@@ -857,6 +869,13 @@ class MainWindow(QtWidgets.QMainWindow):
         """Mirror the current datasets and active id into the sidebar."""
         self.sidebar.set_datasets(self.project.datasets, self.project.active_id)
 
+    def _reorder_datasets(self, ids) -> None:
+        """Adopt the order the datasets were dragged into, everywhere."""
+        self.project.reorder(ids)
+        # Deferred: the sidebar is still finishing the drop that emitted this.
+        QtCore.QTimer.singleShot(0, self._refresh_sidebar)
+        self.refresh_all(reset_view=False)
+
     def _shape_sig(self) -> str:
         """Tab-set signature for the active dataset ("1d" / "2d" / "3d")."""
         if isinstance(self.active_obj, Aerosol3d) and self.active_obj.is_correlated:
@@ -869,8 +888,54 @@ class MainWindow(QtWidgets.QMainWindow):
             self._build_tabs()
 
     # -- project save / load ----------------------------------------------
+    def _has_unsaved_changes(self) -> bool:
+        """True when the project differs from its last save (or open/new)."""
+        return bool(self.project.datasets) and (
+            project_fingerprint(self.project) != self._saved_fingerprint
+        )
+
+    def _mark_saved(self) -> None:
+        """Take the current project as the saved state."""
+        self._saved_fingerprint = project_fingerprint(self.project)
+        self._update_title()
+
+    def _confirm_discard(self, action: str) -> bool:
+        """Offer to save unsaved changes before ``action``; True to go ahead.
+
+        Save / Don't save / Cancel. Choosing Save but then cancelling the
+        save dialog counts as Cancel, so nothing is lost by accident.
+        """
+        if not self._has_unsaved_changes():
+            return True
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Question)
+        box.setWindowTitle("Unsaved changes")
+        box.setText(f"Save the changes to the project before {action}?")
+        box.setStandardButtons(
+            QtWidgets.QMessageBox.Save
+            | QtWidgets.QMessageBox.Discard
+            | QtWidgets.QMessageBox.Cancel
+        )
+        box.button(QtWidgets.QMessageBox.Discard).setText("Don't save")
+        box.setDefaultButton(QtWidgets.QMessageBox.Save)
+        answer = box.exec_()
+        if answer == QtWidgets.QMessageBox.Save:
+            self._save_project()
+            return not self._has_unsaved_changes()
+        return answer == QtWidgets.QMessageBox.Discard
+
+    def closeEvent(self, event) -> None:
+        """Offer to save unsaved changes before the window closes (GitHub #44)."""
+        if self._confirm_discard("closing"):
+            self._dirty_timer.stop()
+            event.accept()
+        else:
+            event.ignore()
+
     def _new_project(self) -> None:
         """Discard the current project and start an empty one."""
+        if not self._confirm_discard("starting a new project"):
+            return
         self.adjust_box.setParent(None)
         self.tabs.clear()
         self._tabs = []
@@ -880,10 +945,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.adjust_box.set_enabled(False)
         self.info.setText("No data loaded. Use 'Add file…' to begin.")
         self._refresh_sidebar()
-        self._update_title()
+        self._mark_saved()
 
     def _open_project(self) -> None:
         """Prompt for a saved project folder and load it."""
+        if not self._confirm_discard("opening another project"):
+            return
         folder = QtWidgets.QFileDialog.getExistingDirectory(self, "Open project folder")
         if not folder:
             return
@@ -899,6 +966,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if mode in ("dark", "light") and mode != self._theme:
             self.set_theme(mode)
         self._apply_loaded_project()
+        self._mark_saved()
 
     def _apply_loaded_project(self) -> None:
         """Rebuild the UI to reflect ``self.project`` (after open/load)."""
@@ -981,13 +1049,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self.project.name = (
             os.path.basename(os.path.normpath(folder)) or self.project.name
         )
-        self._update_title()
+        self._mark_saved()
         self.statusBar().showMessage(f"Project saved to: {folder}", 5000)
 
     def _update_title(self) -> None:
-        """Set the window title to reflect the saved-project path."""
+        """Set the window title: the saved-project path, and "*" while unsaved."""
         suffix = f" — {self._project_path}" if self._project_path else ""
-        self.setWindowTitle(f"aerosoltools viewer{suffix}")
+        self.setWindowTitle(f"aerosoltools viewer[*]{suffix}")
+        self.setWindowModified(self._has_unsaved_changes())
 
     # -- theme -------------------------------------------------------------
     def set_theme(self, mode: str) -> None:
