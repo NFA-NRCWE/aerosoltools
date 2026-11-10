@@ -27,6 +27,9 @@ import pandas as pd
 # Decay tab mutates them in place; DecayFitSpec only owns their (de)serialization.
 _DECAY_TS_OVERRIDES = ("t0", "peak_time")
 _DECAY_NUM_OVERRIDES = ("background", "start", "peakval", "rate")
+# Bookkeeping flags with their defaults: whether a per-bin fit is still
+# optimised, and whether the background is locked at its value (GitHub #30).
+_DECAY_FLAG_OVERRIDES = {"_optimized": True, "_lock_bg": False}
 
 
 def _ts_or_none(value):
@@ -118,7 +121,11 @@ class DecayFitSpec:
         optimized: Whether the loss kinetics were optimized (vs. hand-set).
         per_bin: Whether the fit was also run per size bin.
         overrides: Manual guesses ``{t0, peak_time, background, peakval, rate}``
-            (timestamps for the first two, floats for the rest; any may be None).
+            (timestamps for the first two, floats for the rest; any may be None)
+            plus the ``_lock_bg`` flag.
+        bin_overrides: The same per size-bin header, for bins adjusted by hand.
+        bg_activity: Activity whose time-weighted mean locks P₀ for the total
+            and every size bin, or None.
     """
 
     window: Tuple[pd.Timestamp, pd.Timestamp]
@@ -127,6 +134,8 @@ class DecayFitSpec:
     optimized: bool = True
     per_bin: bool = False
     overrides: dict = field(default_factory=dict)
+    bin_overrides: dict = field(default_factory=dict)
+    bg_activity: Optional[str] = None
 
     @staticmethod
     def _clean_overrides(ov, parse) -> dict:
@@ -134,7 +143,20 @@ class DecayFitSpec:
         ov = ov or {}
         cleaned = {key: parse(ov.get(key)) for key in _DECAY_TS_OVERRIDES}
         cleaned.update({key: _num_or_none(ov.get(key)) for key in _DECAY_NUM_OVERRIDES})
+        cleaned.update(
+            {
+                key: bool(ov.get(key, dflt))
+                for key, dflt in _DECAY_FLAG_OVERRIDES.items()
+            }
+        )
         return cleaned
+
+    @classmethod
+    def _clean_bin_overrides(cls, bins, parse) -> dict:
+        """Coerce a ``{bin header: overrides}`` mapping (headers as strings)."""
+        return {
+            str(h): cls._clean_overrides(ov, parse) for h, ov in (bins or {}).items()
+        }
 
     @classmethod
     def from_live(cls, spec) -> Optional["DecayFitSpec"]:
@@ -149,6 +171,10 @@ class DecayFitSpec:
             optimized=bool(spec.get("optimized", True)),
             per_bin=bool(spec.get("per_bin", False)),
             overrides=cls._clean_overrides(spec.get("overrides"), _parse_ts),
+            bin_overrides=cls._clean_bin_overrides(
+                spec.get("bin_overrides"), _parse_ts
+            ),
+            bg_activity=spec.get("bg_activity") or None,
         )
 
     def to_dict(self) -> dict:
@@ -160,6 +186,8 @@ class DecayFitSpec:
             "optimized": bool(self.optimized),
             "per_bin": bool(self.per_bin),
             "overrides": self._clean_overrides(self.overrides, _ts_or_none),
+            "bin_overrides": self._clean_bin_overrides(self.bin_overrides, _ts_or_none),
+            "bg_activity": self.bg_activity,
         }
 
     @classmethod
@@ -176,6 +204,10 @@ class DecayFitSpec:
             optimized=bool(data.get("optimized", True)),
             per_bin=bool(data.get("per_bin", False)),
             overrides=cls._clean_overrides(data.get("overrides"), _parse_ts),
+            bin_overrides=cls._clean_bin_overrides(
+                data.get("bin_overrides"), _parse_ts
+            ),
+            bg_activity=data.get("bg_activity") or None,
         )
 
     def to_live(self) -> dict:
@@ -187,4 +219,6 @@ class DecayFitSpec:
             "optimized": bool(self.optimized),
             "per_bin": bool(self.per_bin),
             "overrides": self._clean_overrides(self.overrides, _parse_ts),
+            "bin_overrides": self._clean_bin_overrides(self.bin_overrides, _parse_ts),
+            "bg_activity": self.bg_activity,
         }

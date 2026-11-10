@@ -70,19 +70,45 @@ The fields above the plot can also be typed into directly:
 
 | Field | Meaning |
 | --- | --- |
-| **P₀** | Background concentration. Held fixed during fitting. |
-| **Peak** | Concentration at source-off. Held fixed during fitting. |
+| **P₀** | Background concentration — a starting guess, unless **Lock** is ticked (below). |
+| **Peak** | Concentration at source-off — a starting guess. |
 | **Rate (1/h)** | First-order-equivalent loss rate. |
 | **Emission start** | When the source started — `HH:MM:SS` or a full timestamp, or drag the green line. |
 | **Source-off** | When the source stopped, at the peak — or drag the red line. |
 
 Then:
 
-- **Fit** optimises the loss kinetics from the current guess. The background,
-  peak and timing you set are **held fixed** — this is what makes manual
-  adjustment meaningful.
-- **Reset guess** discards your manual values and re-fits automatically.
+- **Fit** optimises the fit starting from your values. The background, start
+  level and peak you set are starting guesses the fit refines; the timing is
+  taken as given, and so is P₀ while it is locked.
+- Without pressing **Fit**, values you typed or dragged are used **as-is**; the
+  **Mode** column says which of the two you are looking at.
+- **Reset guess** discards your manual values and re-fits automatically (in a
+  size bin's view, just that bin's).
 - **Delete fit** removes the selected fit and its region.
+
+### Locking the background
+
+A peak in a busy stretch — one event after another — never decays back to the
+true background, so the fit tends to put P₀ just under the lowest point of the
+tail. When you know the background better than the window does, tick **Lock**
+next to P₀. The locked level is held while everything else (decay rate, peak,
+start level) is fitted around it, and its line is drawn solid. Two sources:
+
+- **at this value** — the value in the P₀ field, typed or dragged. Dragging the
+  line moves the lock and re-fits. It applies to the fit being adjusted: the
+  total, or the size bin picked (below).
+- **from activity: …** — the time-weighted mean over an activity, for example a
+  quiet period marked **Background** on the [Time series](time-series.md) tab.
+  The total *and every size bin* take their own mean over that period, so the
+  per-bin backgrounds add up to the total's. The background has to be the same
+  then as during the event, so mark a period close to it.
+
+```{note}
+The fitted curve starts at the first sample inside the region and bends exactly
+at the green (emission start) and red (source-off) lines, whatever the sampling
+interval.
+```
 
 The **region's own edges are draggable too** — the two blue vertical lines at its
 ends. They matter more than they look: where the region *starts* decides how much
@@ -117,9 +143,12 @@ Override them on the total if a particular record needs it.
 
 **Adjusting one bin.** The picker beside the checkbox chooses which fit the
 handles and fields act on. Leave it on **Total** for the total-concentration
-fit, or pick a bin to see *that bin's* trace with its own fit on top and adjust
-it exactly as you would the total. A bin you adjust keeps your values; the
-others go on being fitted.
+fit, or pick a bin to see *that bin's* trace with its own fit and handles on top
+and adjust it as you would the total. A bin you adjust keeps your values; the
+others go on being fitted. In a bin's view the green and red timing lines are
+drawn faintly and cannot be moved — the timing is set on **Total**. Only the
+timing and the decay rate carry over from the total to the bins; its background,
+start level and peak are totals, far too large for a single bin.
 
 **The plotted curve becomes the sum of the per-bin fits**, which is what the
 per-bin numbers in the table actually add up to. The total-concentration fit

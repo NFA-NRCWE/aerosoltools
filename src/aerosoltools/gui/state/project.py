@@ -481,6 +481,9 @@ class Project:
         for ds in self.datasets:
             helpers.delete_activity(ds.obj, name)
             ds.psd_fits.pop(name, None)
+            for spec in ds.decay_fits:  # a P₀ locked to it is released
+                if spec.get("bg_activity") == name:
+                    spec["bg_activity"] = None
 
     def rename_activity(self, old_name: str, new_name: str) -> None:
         """Rename a shared task across the registry, every dataset, and PSD fits.
@@ -508,3 +511,6 @@ class Project:
             helpers.rename_activity(ds.obj, old_name, new_name)
             if old_name in ds.psd_fits:
                 ds.psd_fits[new_name] = ds.psd_fits.pop(old_name)
+            for spec in ds.decay_fits:  # a P₀ locked to it follows the rename
+                if spec.get("bg_activity") == old_name:
+                    spec["bg_activity"] = new_name

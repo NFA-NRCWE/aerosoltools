@@ -647,6 +647,7 @@ class DecayFitMixin:
         snap_to_samples: bool = True,
         series: Optional[pd.Series] = None,
         unit: Optional[str] = None,
+        fix_background: bool = False,
     ) -> dict:
         """Fit a single-zone emission + decay peak to one time window of a
         concentration metric, estimating the emission/source strength and
@@ -687,7 +688,8 @@ class DecayFitMixin:
                 (smoothed) maximum.
             background (float | None): **Initial guess** for the background
                 ``P0`` -- the asymptote the decay relaxes to. The fit is free to
-                move it. When ``None`` the seed comes from the data and is
+                move it, unless ``fix_background`` holds it. When ``None`` the
+                seed comes from the data and is
                 bounded above by the lowest post-peak sample, which a decay
                 approaching its asymptote from above cannot pass below; an
                 explicit value is taken as given and widens that bound instead
@@ -734,6 +736,13 @@ class DecayFitMixin:
                 given, ``metric`` is used only for labelling.
             unit (str | None): Unit string for ``series``; when ``series`` is
                 given but ``unit`` is ``None`` the named metric's unit is used.
+            fix_background (bool): When True, ``background`` is held fixed
+                instead of being a starting guess: the loss kinetics, the peak
+                and the initial excess are still optimised around it. Use it
+                when the background is known from elsewhere -- for example a
+                quiet period before the event -- and the window sits in a busy
+                stretch whose tail never reaches it. Requires ``background``.
+                Default False.
 
         Returns:
             DecayResult: A typed record (also a read-only mapping, so
@@ -759,8 +768,8 @@ class DecayFitMixin:
         Raises:
             ValueError: If ``period`` is neither a known activity nor a valid
                 ``(start, end)`` pair, if the window has too few finite
-                samples, if ``model`` is unrecognised, or if no model could be
-                fitted.
+                samples, if ``model`` is unrecognised, if ``fix_background`` is
+                set without a ``background``, or if no model could be fitted.
 
         Examples:
             Fit a chamber emission peak and read the source strength::
@@ -774,6 +783,8 @@ class DecayFitMixin:
                 f"Unknown model {model!r}. Use 'auto', 'zeroth_order', "
                 "'first_order', 'second_order' or 'combined'."
             )
+        if fix_background and background is None:
+            raise ValueError("fix_background=True needs a background value.")
 
         # A caller may supply its own precomputed series (e.g. a single size
         # bin, for per-bin decay fitting) to bypass the metric lookup; otherwise
@@ -826,6 +837,7 @@ class DecayFitMixin:
                 optimize=optimize,
                 t0_cont=t0_cont,
                 peak_cont=peak_cont,
+                fix_background=bool(fix_background),
             )
             if outcome is not None:
                 fits[name] = outcome
@@ -971,6 +983,7 @@ class DecayFitMixin:
         optimize=True,
         t0_cont=None,
         peak_cont=None,
+        fix_background=False,
     ):
         """Fit one model in two stages; return an outcome dict or None.
 
@@ -996,6 +1009,8 @@ class DecayFitMixin:
         seconds: when given they set the emission timing exactly (so ``tp`` and
         the markers can sit between samples) while the post-peak sample
         selection still uses the nearest-sample ``peak_idx``.
+        ``fix_background`` pins ``P0`` at ``background`` on every rung instead
+        of seeding it; everything else is fitted as usual.
         """
         info = _MODELS[name]
         n_loss = info["n_loss"]
@@ -1098,6 +1113,14 @@ class DecayFitMixin:
                 p0 = list(loss0)
                 lo = [1e-30] * n_loss
                 hi = [np.inf] * n_loss
+            elif free_peak and fix_background:
+                # The peak is free, the background is the caller's.
+                def decay_model(td_, *free):
+                    return end_seed + kernel(td_, *free[:n_loss], free[n_loss])
+
+                p0 = [*loss0, xmax_seed]
+                lo = [1e-30] * n_loss + [0.0]
+                hi = [np.inf] * n_loss + [xmax_hi]
             elif free_peak:
 
                 def decay_model(td_, *free):
@@ -1106,6 +1129,17 @@ class DecayFitMixin:
                 p0 = [*loss0, xmax_seed, end_seed]
                 lo = [1e-30] * n_loss + [0.0, 0.0]
                 hi = [np.inf] * n_loss + [xmax_hi, max(end_bound, 1e-12)]
+            elif fix_background:  # "split" with the background held
+                # Stage 1 is then the anchored decay, but unlike "anchored" the
+                # start level stays free: stage 2 still fits the initial excess.
+                def decay_model(td_, *free):
+                    return end_seed + kernel(
+                        td_, *free[:n_loss], max(peak_seed - end_seed, 1e-9)
+                    )
+
+                p0 = list(loss0)
+                lo = [1e-30] * n_loss
+                hi = [np.inf] * n_loss
             else:  # "split"
 
                 def decay_model(td_, *free):
@@ -1146,6 +1180,14 @@ class DecayFitMixin:
                 P0 = p_fixed
                 xmax = max(peak_seed - P0, 1e-9)
                 p0_err = xmax_err = 0.0
+            elif free_peak and fix_background:
+                P0, p0_err = end_seed, 0.0
+                xmax = max(float(popt_d[n_loss]), 1e-9)
+                xmax_err = float(perr_d[n_loss])
+            elif fix_background:
+                P0, p0_err = end_seed, 0.0
+                xmax = max(peak_seed - P0, 1e-9)
+                xmax_err = 0.0
             elif free_peak:
                 xmax = max(float(popt_d[n_loss]), 1e-9)
                 P0 = float(popt_d[n_loss + 1])

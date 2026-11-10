@@ -28,6 +28,7 @@ import pandas as pd
 from matplotlib.widgets import SpanSelector
 
 from ..._core import decay as _decay
+from ..._core._sampling import time_weighted_mean
 from ..logic import helpers
 from ..qt import QtCore, QtWidgets
 from ._base import _export_table, _PlotTab
@@ -363,7 +364,8 @@ class DecayTab(_PlotTab):
             "picks its own starting values; otherwise it starts from yours. The "
             "background, start level and peak you set are starting guesses, not "
             "fixed values \u2014 the fit refines them. Only the emission start "
-            "and source-off times are taken as given.\n\n"
+            "and source-off times are taken as given, and the background when "
+            "'Lock' is ticked.\n\n"
             "You do not have to press it: values you set by hand are used as-is, "
             "and the table's parameters and R\u00b2 are recomputed for whatever "
             "curve is currently drawn. The Mode column says which of the three "
@@ -403,15 +405,40 @@ class DecayTab(_PlotTab):
         self.bg_edit = QtWidgets.QLineEdit()
         self.bg_edit.setFixedWidth(70)
         self.bg_edit.setPlaceholderText("auto")
-        self.bg_edit.setToolTip("Background concentration P₀ (held fixed in the fit).")
+        self.bg_edit.setToolTip(
+            "Background concentration P₀ — the level the decay relaxes to. A "
+            "value you type or drag is a starting guess the fit refines; tick "
+            "'Lock' to hold it instead."
+        )
         self.bg_edit.editingFinished.connect(self._apply_guess_fields)
         row.addWidget(self.bg_edit)
+
+        self.bg_lock = QtWidgets.QCheckBox("Lock")
+        self.bg_lock.setToolTip(
+            "Hold P₀ fixed while everything else is fitted — for a peak in a "
+            "busy stretch whose tail never reaches the true background.\n"
+            "• at this value: locks the value shown (typed or dragged) for the "
+            "fit being adjusted (the total, or the picked size bin).\n"
+            "• from activity: the total and every size bin take their own "
+            "time-weighted mean over that activity, e.g. a quiet period marked "
+            "'Background' on the Time series tab. The background should be "
+            "the same then as during the event."
+        )
+        self.bg_lock.toggled.connect(self._on_lock_changed)
+        row.addWidget(self.bg_lock)
+        self.bg_source = QtWidgets.QComboBox()
+        self.bg_source.setMinimumWidth(130)
+        self.bg_source.setToolTip(self.bg_lock.toolTip())
+        self.bg_source.currentIndexChanged.connect(self._on_lock_source_changed)
+        row.addWidget(self.bg_source)
 
         row.addWidget(QtWidgets.QLabel("Peak:"))
         self.peak_edit = QtWidgets.QLineEdit()
         self.peak_edit.setFixedWidth(80)
         self.peak_edit.setPlaceholderText("auto")
-        self.peak_edit.setToolTip("Peak concentration at source-off (held fixed).")
+        self.peak_edit.setToolTip(
+            "Peak concentration at source-off — a starting guess the fit refines."
+        )
         self.peak_edit.editingFinished.connect(self._apply_guess_fields)
         row.addWidget(self.peak_edit)
 
@@ -606,6 +633,9 @@ class DecayTab(_PlotTab):
             # Per-bin only: False once the user has set this bin's values by
             # hand, so they are used as given rather than re-optimised.
             "_optimized": True,
+            # True when "background" is locked at its value: held fixed while
+            # everything else is fitted (GitHub #30).
+            "_lock_bg": False,
         }
 
     # -- which fit the handles act on -------------------------------------
@@ -651,6 +681,86 @@ class DecayTab(_PlotTab):
             if name == header:
                 return res
         return None
+
+    def _peek_overrides(self, spec: dict) -> dict:
+        """The current target's overrides, without creating a bin's entry."""
+        header = self._active_bin()
+        if header is None:
+            return spec.get("overrides") or {}
+        return (spec.get("bin_overrides") or {}).get(header) or {}
+
+    # -- background lock (GitHub #30) ---------------------------------------
+    def _bg_activity_names(self) -> list:
+        """Activities a background can be taken from ("All data" is no quiet period)."""
+        obj = self.obj
+        return [
+            a for a in (obj.activities if obj is not None else []) if a != "All data"
+        ]
+
+    def _bg_from_activity(self, spec=None) -> bool:
+        """True when the (selected) fit's P₀ is locked to an existing activity."""
+        spec = self._selected_spec() if spec is None else spec
+        return bool(spec and spec.get("bg_activity") in self._bg_activity_names())
+
+    def _bg_locked(self, spec) -> bool:
+        """True when P₀ is held for the target being adjusted, by either source."""
+        if spec is None:
+            return False
+        if self._bg_from_activity(spec):
+            return True
+        own = self._peek_overrides(spec)
+        return bool(own.get("_lock_bg")) and own.get("background") is not None
+
+    def _sync_lock_controls(self, spec) -> None:
+        """Reflect the selected fit's lock in the controls; list the activities."""
+        current = spec.get("bg_activity") if spec else None
+        # Unlocked, the source picked so far is kept, so it can be chosen
+        # before ticking Lock.
+        keep = current or self.bg_source.currentData()
+        self.bg_lock.blockSignals(True)
+        self.bg_source.blockSignals(True)
+        self.bg_source.clear()
+        self.bg_source.addItem("at this value", None)
+        for name in self._bg_activity_names():
+            self.bg_source.addItem(f"from activity: {name}", name)
+        idx = self.bg_source.findData(keep) if keep else 0
+        self.bg_source.setCurrentIndex(max(idx, 0))
+        self.bg_lock.setChecked(self._bg_locked(spec))
+        self.bg_source.blockSignals(False)
+        self.bg_lock.blockSignals(False)
+        # An activity lock's value is that activity's mean: not editable here.
+        self.bg_edit.setReadOnly(self._bg_from_activity(spec))
+
+    def _on_lock_source_changed(self, *_args) -> None:
+        """A new source only matters while locked; otherwise it is just kept."""
+        if self.bg_lock.isChecked():
+            self._on_lock_changed()
+
+    def _on_lock_changed(self, *_args) -> None:
+        """Apply the Lock tick box / source to the selected fit and refit."""
+        spec = self._selected_spec()
+        if spec is None:
+            return
+        source = self.bg_source.currentData()
+        ov = self._active_overrides(spec)
+        if not self.bg_lock.isChecked():
+            spec["bg_activity"] = None
+            ov["_lock_bg"] = False
+        elif source:
+            spec["bg_activity"] = source
+            ov["_lock_bg"] = False
+            self._set_optimized(spec, True)
+        else:
+            spec["bg_activity"] = None
+            if ov.get("background") is None:
+                current = self._active_result(spec)
+                if current:
+                    ov["background"] = float(current["background"])
+            ov["_lock_bg"] = ov.get("background") is not None
+            # Locking means "hold this, fit the rest": fit straight away.
+            self._set_optimized(spec, True)
+        self._recompute_one(self._sel)
+        self._draw()
 
     def _sync_bin_pick(self) -> None:
         """Repopulate the bin picker from the active dataset."""
@@ -725,6 +835,33 @@ class DecayTab(_PlotTab):
         return unit
 
     # -- fitting -----------------------------------------------------------
+    def _activity_background(self, spec: dict, series: pd.Series):
+        """Time-weighted mean of ``series`` over the spec's background activity.
+
+        None when no activity lock is set, the activity is gone, or it covers no
+        finite sample. This is the "lock P₀ from an activity" source: the total
+        and every size bin take their own mean over the same quiet period.
+        """
+        name = spec.get("bg_activity")
+        obj = self.obj
+        if not name or obj is None or name not in obj.activities:
+            return None
+        mask = obj.data[name].astype(bool).reindex(series.index, fill_value=False)
+        value = time_weighted_mean(series, mask=mask.to_numpy())
+        return float(value) if np.isfinite(value) else None
+
+    def _locked_background(self, spec: dict, own: dict, series: pd.Series):
+        """``(background, fixed)`` for one fit target (the total or a bin).
+
+        An activity lock wins; otherwise a target locked at its value keeps it;
+        otherwise the target's own guess (if any) is only a starting value.
+        """
+        from_activity = self._activity_background(spec, series)
+        if from_activity is not None:
+            return from_activity, True
+        value = own.get("background")
+        return value, bool(own.get("_lock_bg")) and value is not None
+
     def _fit_spec(self, spec: dict, optimize=None):
         """Run ``fit_decay`` for one spec; return the result dict or None."""
         if self.obj is None:
@@ -735,21 +872,26 @@ class DecayTab(_PlotTab):
             # Keep the last optimised family while previewing under Auto.
             model = spec["_result"]["model"]
         opt = spec.get("optimized", True) if optimize is None else optimize
+        metric = self._build_metric()
+        background, fixed = self._locked_background(
+            spec, ov, self.obj._get_metric_series(metric)[0]
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             return self.obj.fit_decay(
                 spec["window"],
-                metric=self._build_metric(),
+                metric=metric,
                 model=model,
                 volume=self._to_float(self.volume.text(), None),
                 air_exchange_rate=self._to_float(self.ach.text(), None),
                 emission_start=ov.get("t0"),
                 peak_time=ov.get("peak_time"),
-                background=ov.get("background"),
+                background=background,
                 start_concentration=ov.get("start"),
                 peak_concentration=ov.get("peakval"),
                 decay_rate=ov.get("rate"),
                 optimize=opt,
                 snap_to_samples=False,
+                fix_background=fixed,
             )
 
     def _fit_bins(self, spec: dict) -> list:
@@ -780,8 +922,14 @@ class DecayTab(_PlotTab):
         mids = np.asarray(obj.bin_mids, dtype=float)
         for header, mid in zip(obj._sizebin_headers, mids):
             # A bin the user has adjusted keeps their values; the rest are
-            # fitted as before (GitHub #30).
+            # fitted as before (GitHub #30). Only the timing and the decay rate
+            # come down from the total: its background, start level and peak
+            # are totals, far too large to seed a single bin with.
             mine = per_bin_ov.get(header) or {}
+            rate = mine.get("rate")
+            if rate is None:
+                rate = ov.get("rate")
+            background, fixed = self._locked_background(spec, mine, obj.data[header])
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     res = obj.fit_decay(
@@ -790,16 +938,17 @@ class DecayTab(_PlotTab):
                         model=model,
                         volume=volume,
                         air_exchange_rate=ach,
-                        emission_start=mine.get("t0") or t0_fixed,
-                        peak_time=mine.get("peak_time") or tp_fixed,
-                        background=mine.get("background", ov.get("background")),
-                        start_concentration=mine.get("start", ov.get("start")),
-                        peak_concentration=mine.get("peakval", ov.get("peakval")),
-                        decay_rate=mine.get("rate", ov.get("rate")),
+                        emission_start=t0_fixed,
+                        peak_time=tp_fixed,
+                        background=background,
+                        start_concentration=mine.get("start"),
+                        peak_concentration=mine.get("peakval"),
+                        decay_rate=rate,
                         optimize=bool(mine.get("_optimized", True)),
                         snap_to_samples=False,
                         series=obj.data[header],
                         unit=obj.unit,
+                        fix_background=fixed,
                     )
             except Exception:
                 out.append((float(mid), None, True))
@@ -826,13 +975,18 @@ class DecayTab(_PlotTab):
         return [res for _mid, res, excluded in bins if res is not None and not excluded]
 
     @staticmethod
-    def _sum_bin_curves(results: list, t_seconds) -> np.ndarray:
-        """Sum of the per-bin modelled curves at ``t_seconds``."""
-        total = np.zeros(np.asarray(t_seconds, dtype=float).shape, dtype=float)
+    def _sum_bin_curves(results: list, times) -> np.ndarray:
+        """Sum of the per-bin modelled curves at the absolute ``times``.
+
+        Each model counts time from its own first sample (``window_start``),
+        which need not be the same for every bin, so the times are converted
+        per result rather than once.
+        """
+        times = pd.DatetimeIndex(times)
+        total = np.zeros(len(times), dtype=float)
         for res in results:
-            total = total + _decay.decay_curve(
-                res["model"], t_seconds, res["model_popt"]
-            )
+            t_rel = (times - res["window_start"]).total_seconds().to_numpy(float)
+            total = total + _decay.decay_curve(res["model"], t_rel, res["model_popt"])
         return total
 
     def _bin_sum_result(self, index: int, spec: dict):
@@ -852,25 +1006,30 @@ class DecayTab(_PlotTab):
         if series is None or series.empty:
             return None
 
-        t_s = (series.index - start).total_seconds().to_numpy(dtype=float)
-        modelled = self._sum_bin_curves(results, t_s)
+        modelled = self._sum_bin_curves(results, series.index)
         measured = series.to_numpy(dtype=float)
 
         # R² of the summed curve against the measured total, and the same over
         # the decay alone -- recomputed here, since neither follows from the
-        # per-bin numbers.
-        t0_s = min(r["emission_start_s"] for r in results)
-        tp_s = min(r["peak_time_s"] for r in results)
-        decay_mask = t_s >= tp_s
+        # per-bin numbers. Timing is compared in absolute time, since each
+        # bin's seconds count from its own first sample.
+        w0 = min(r["window_start"] for r in results)
+
+        def _at(r, key):
+            return r["window_start"] + pd.to_timedelta(r[key], unit="s")
+
+        t0 = min(_at(r, "emission_start_s") for r in results)
+        tp = min(_at(r, "peak_time_s") for r in results)
+        decay_mask = np.asarray(series.index >= tp)
         models = {r["model"] for r in results}
         return {
             "model": models.pop() if len(models) == 1 else "",
             "metric": results[0].get("metric", ""),
             "unit": results[0].get("unit", ""),
-            "window_start": start,
-            "emission_start_s": t0_s,
-            "peak_time_s": tp_s,
-            "peak_time": start + pd.to_timedelta(tp_s, unit="s"),
+            "window_start": w0,
+            "emission_start_s": (t0 - w0).total_seconds(),
+            "peak_time_s": (tp - w0).total_seconds(),
+            "peak_time": tp,
             "n_points": int(len(series)),
             "r_squared": _r2(measured, modelled),
             "decay_r_squared": _r2(measured[decay_mask], modelled[decay_mask]),
@@ -1025,8 +1184,12 @@ class DecayTab(_PlotTab):
         spec = self._selected_spec()
         if spec is None:
             return
-        spec["overrides"] = self._new_overrides()
-        spec["optimized"] = True
+        header = self._active_bin()
+        if header is None:
+            spec["overrides"] = self._new_overrides()
+            spec["optimized"] = True
+        else:  # just the picked size bin's own values
+            spec.setdefault("bin_overrides", {}).pop(header, None)
         self._recompute_one(self._sel)
         self._draw()
 
@@ -1050,21 +1213,25 @@ class DecayTab(_PlotTab):
             return
         for f in fields:
             f.setModified(False)
-        ov = spec["overrides"]
-        ov["background"] = self._to_float(self.bg_edit.text(), None)
+        # The fields edit the fit being adjusted: the total, or the picked bin.
+        ov = self._active_overrides(spec)
+        if not self._bg_from_activity(spec):
+            ov["background"] = self._to_float(self.bg_edit.text(), None)
         ov["start"] = self._to_float(self.start_edit.text(), None)
         ov["peakval"] = self._to_float(self.peak_edit.text(), None)
         rate_h = self._to_float(self.rate_edit.text(), None)
         ov["rate"] = (rate_h / 3600.0) if rate_h is not None else None
-        spec["optimized"] = False
+        # With P₀ locked, a typed value moves the lock and the rest is refitted
+        # around it; otherwise typed values are used as-is.
+        self._set_optimized(spec, self._bg_locked(spec))
         self._recompute_one(self._sel)
         self._draw()
 
     def _apply_time_fields(self) -> None:
         """Read the emission-start / source-off time fields into the selected fit."""
         spec = self._selected_spec()
-        if spec is None:
-            return
+        if spec is None or self._active_bin() is not None:
+            return  # timing is set on the total only
         fields = (self.t0_edit, self.tp_edit)
         if not any(f.isModified() for f in fields):
             return
@@ -1171,7 +1338,17 @@ class DecayTab(_PlotTab):
             if abs(event.x - px) <= 8 and abs(event.y - py) <= 8:
                 self._grab("peakval")
                 return True
-        for name, line in (("t0", self._t0_line), ("peak", self._peak_line)):
+        # The timing belongs to the total: in a size bin's view it is shown but
+        # not draggable (GitHub #30).
+        timing = (
+            ()
+            if self._active_bin() is not None
+            else (
+                ("t0", self._t0_line),
+                ("peak", self._peak_line),
+            )
+        )
+        for name, line in timing:
             px = self._line_x_pixels(line)
             if px is not None and abs(event.x - px) <= 6:
                 self._grab(name)
@@ -1192,8 +1369,15 @@ class DecayTab(_PlotTab):
             ):
                 self._grab("start")
                 return True
+        # A background locked from an activity is that activity's mean, so it
+        # is not draggable; one locked at a value is (it moves the value).
         py = self._line_y_pixels(self._bg_line)
-        if py is not None and event.y is not None and abs(event.y - py) <= 6:
+        if (
+            py is not None
+            and event.y is not None
+            and abs(event.y - py) <= 6
+            and not self._bg_from_activity()
+        ):
             self._grab("bg")
             return True
         # The region edges go last: the start-level segment begins exactly at
@@ -1301,7 +1485,9 @@ class DecayTab(_PlotTab):
             ov["start"] = float(self._start_line.get_ydata()[0])
         elif name == "peakval":
             ov["peakval"] = float(self._peak_marker.get_ydata()[0])
-        self._set_optimized(spec, False)
+        # Dragging a locked P₀ moves the lock and refits the rest around it;
+        # any other drag is a hand-set value used as-is.
+        self._set_optimized(spec, name == "bg" and self._bg_locked(spec))
         self._recompute_one(self._sel)
         self._draw()
 
@@ -1382,11 +1568,27 @@ class DecayTab(_PlotTab):
         self._region_patches.append(patch)
         if res is None:
             return
-        span_s = (end - start).total_seconds()
-        t_fit = np.linspace(0.0, float(span_s), 400)
-        t_fit = np.unique(np.concatenate([t_fit, [res["peak_time_s"]]]))
+        # While a single bin is picked, its own fit is what is being adjusted,
+        # so its curve *and its handles* are drawn -- not the total's, which
+        # made every adjustment appear to snap back (GitHub #30).
+        picked_bin = self._active_bin()
+        if picked_bin is not None:
+            res = self._active_result(spec)
+            if res is None:
+                return
+        # The model counts time from the first sample in the region, not from
+        # where the region was dragged; drawing it from the latter shifted the
+        # whole curve early by up to one sampling interval. The emission start
+        # and source-off are added to the grid so the curve bends exactly at
+        # the green and red lines rather than at the nearest grid point.
+        w0 = res["window_start"]
+        span_s = max((end - w0).total_seconds(), 0.0)
+        t_fit = np.linspace(0.0, span_s, 400)
+        t_fit = np.unique(
+            np.concatenate([t_fit, [res["emission_start_s"], res["peak_time_s"]]])
+        )
         c_fit = _decay.decay_curve(res["model"], t_fit, res["model_popt"])
-        t_dates = start + pd.to_timedelta(t_fit, unit="s")
+        t_dates = w0 + pd.to_timedelta(t_fit, unit="s")
         optimized = spec.get("optimized", True)
         color = _PEAK_COLOR if optimized else _GUESS_COLOR
         # With per-bin fitting on, the curve drawn is the *sum of the per-bin
@@ -1394,15 +1596,6 @@ class DecayTab(_PlotTab):
         # numbers in the table actually add up to (GitHub #30). The total_conc
         # fit is kept on the plot, thin and dashed, so the two can be compared.
         index = self._specs().index(spec) if spec in self._specs() else -1
-        # While a single bin is picked, its own fit is what is being adjusted,
-        # so draw that alone -- a summed curve over a one-bin trace would be
-        # meaningless.
-        picked_bin = self._active_bin()
-        if picked_bin is not None:
-            bin_res = self._active_result(spec)
-            if bin_res is None:
-                return
-            c_fit = _decay.decay_curve(bin_res["model"], t_fit, bin_res["model_popt"])
         summed = (
             self._included_bins(index)
             if self.per_bin.isChecked() and index >= 0 and picked_bin is None
@@ -1419,7 +1612,7 @@ class DecayTab(_PlotTab):
                 zorder=5,
                 label="total_conc fit" if selected else None,
             )
-            c_fit = self._sum_bin_curves(summed, t_fit)
+            c_fit = self._sum_bin_curves(summed, t_dates)
         ax.plot(
             t_dates,
             c_fit,
@@ -1443,7 +1636,14 @@ class DecayTab(_PlotTab):
             end, color=_REGION_EDGE_COLOR, ls="-", lw=1.6, zorder=7
         )
         # Selected fit: draggable background line, peak handle and timing lines.
-        self._bg_line = ax.axhline(res["background"], color=_BG_COLOR, ls="--", lw=1.2)
+        # A locked background is drawn solid.
+        locked = self._bg_locked(spec)
+        self._bg_line = ax.axhline(
+            res["background"],
+            color=_BG_COLOR,
+            ls="-" if locked else "--",
+            lw=1.8 if locked else 1.2,
+        )
         # The start level is drawn as a *segment* over the pre-emission part of
         # the region rather than a full-width line. That is where it physically
         # applies, and it gives it a grab zone that does not collide with the
@@ -1475,9 +1675,14 @@ class DecayTab(_PlotTab):
             zorder=9,
         )[0]
         t0_ts = res["window_start"] + pd.to_timedelta(res["emission_start_s"], unit="s")
-        self._t0_line = ax.axvline(t0_ts, color=_T0_COLOR, ls="--", lw=1.4)
+        # In a size bin's view the timing is the total's and cannot be dragged:
+        # the lines are drawn fainter to say so.
+        timing_alpha = 0.45 if picked_bin is not None else 1.0
+        self._t0_line = ax.axvline(
+            t0_ts, color=_T0_COLOR, ls="--", lw=1.4, alpha=timing_alpha
+        )
         self._peak_line = ax.axvline(
-            res["peak_time"], color=_PEAK_COLOR, ls=":", lw=1.4
+            res["peak_time"], color=_PEAK_COLOR, ls=":", lw=1.4, alpha=timing_alpha
         )
         self._sync_fit_fields(spec, res, t0_ts)
 
@@ -1496,6 +1701,11 @@ class DecayTab(_PlotTab):
             edit.setText("" if text == "n/a" else text)
             edit.setModified(False)
             edit.blockSignals(False)
+        # Timing is the total's: shown in a size bin's view, but not editable.
+        in_bin = self._active_bin() is not None
+        for edit in (self.t0_edit, self.tp_edit):
+            edit.setReadOnly(in_bin)
+        self._sync_lock_controls(spec)
 
     def _update_status(self) -> None:
         """Set the one-line status under the plot for the selected fit."""
@@ -1512,7 +1722,7 @@ class DecayTab(_PlotTab):
                 )
             )
             return
-        res = spec.get("_result")
+        res = self._active_result(spec)
         if res is None:
             self.result_label.setText("This region could not be fitted.")
             return
@@ -1524,6 +1734,18 @@ class DecayTab(_PlotTab):
             "manual": "press Fit to optimise from here",
         }[mode]
         tail = "Drag the handles, scroll to change the rate, or edit the fields."
+        notes = []
+        if self._bg_from_activity(spec):
+            notes.append(
+                f"P₀ locked at the mean over '{spec['bg_activity']}' "
+                f"({_fmt(res.get('background'))})."
+            )
+        elif self._bg_locked(spec):
+            notes.append(f"P₀ locked at {_fmt(res.get('background'))}.")
+        if self._active_bin() is not None:
+            notes.append("Timing is set on Total.")
+        if notes:
+            tail = " ".join(notes) + " " + tail
         if res.get("start_at_bound"):
             # The data wanted to open below the level it settles at, which the
             # model cannot represent, so the fit will have absorbed it elsewhere

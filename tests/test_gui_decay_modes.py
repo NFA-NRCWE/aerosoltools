@@ -377,8 +377,8 @@ def test_the_sum_rows_r2_is_measured_against_the_total(tab):
     assert len(included) > 1
 
     series = tab._window_series(spec)
-    t_s = (series.index - spec["window"][0]).total_seconds().to_numpy(dtype=float)
-    modelled = tab._sum_bin_curves(included, t_s)
+    # Absolute times: each bin's model counts from its own first sample.
+    modelled = tab._sum_bin_curves(included, series.index)
     assert summary["r_squared"] == pytest.approx(
         _r2_check(series.to_numpy(dtype=float), modelled), rel=1e-9
     )
