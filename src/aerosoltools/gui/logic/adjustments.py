@@ -324,6 +324,11 @@ class AdjustmentsBox(QtWidgets.QGroupBox):
                 self.main, "Resampling failed", traceback.format_exc(limit=1)
             )
             return
+        # Shared tasks live in absolute time: re-project them onto the new grid
+        # (as a time shift does) rather than trusting the resampled masks.
+        ds = self.main.project.active
+        if ds is not None:
+            self.main.project._apply_activities(ds)
         self._touch_active()
         self.sync_crop_fields()
         self.main.refresh_all(reset_view=True)

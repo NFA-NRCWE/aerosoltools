@@ -157,7 +157,9 @@ class MetadataTab(QtWidgets.QWidget):
         self.diff_btn.setToolTip(
             "Divide each size bin by its tube transmission efficiency to recover "
             "the upstream concentration (per-bin efficiency shown in the size "
-            "table). Structural — use the sidebar Reload to undo."
+            "table). Leave all three fields empty if no tubing was used, to mark "
+            "the data as corrected as measured. Structural — use the sidebar "
+            "Reload to undo."
         )
         self.diff_btn.clicked.connect(self._apply_diffusion)
         frow.addWidget(self.diff_btn)
@@ -307,22 +309,43 @@ class MetadataTab(QtWidgets.QWidget):
                 self, "Crop failed", traceback.format_exc(limit=1)
             )
             return
+        self._touch_active()
         self.main.refresh_all(reset_view=True)
 
+    def _touch_active(self) -> None:
+        """Invalidate the active dataset's derived-copy cache after a mutation."""
+        ds = self.main.project.active
+        if ds is not None:
+            ds.touch()
+
     def _apply_diffusion(self) -> None:
-        """Correct the active dataset for diffusion losses in the sampling tube."""
+        """Correct the active dataset for diffusion losses in the sampling tube.
+
+        With no tubing values at all (or a tube length of 0) the user is asked
+        whether to mark the data as corrected as-is: every efficiency is then 1
+        and the metadata records that no tubing was used.
+        """
         obj = self.obj
         if obj is None or not helpers.is_2d(obj):
             return
-        length = self._to_float(self.diff_length.text())
-        diam_mm = self._to_float(self.diff_diam.text())
-        flow = self._to_float(self.diff_flow.text())
-        if not (length and diam_mm and flow) or min(length, diam_mm, flow) <= 0:
+        texts = (self.diff_length.text(), self.diff_diam.text(), self.diff_flow.text())
+        length, diam_mm, flow = (self._to_float(t) for t in texts)
+        no_tubing = all(not t.strip() for t in texts) or length == 0
+        if no_tubing:
+            ans = QtWidgets.QMessageBox.question(
+                self,
+                "Diffusion correction",
+                "No tubing values were provided, mark the data as corrected?",
+            )
+            if ans != QtWidgets.QMessageBox.Yes:
+                return
+            length, diam_mm, flow = 0.0, diam_mm or 0.0, flow or 0.0
+        elif not (length and diam_mm and flow) or min(length, diam_mm, flow) <= 0:
             QtWidgets.QMessageBox.warning(
                 self,
                 "Diffusion correction",
                 "Enter positive tube length (m), inner diameter (mm) and flow "
-                "(L/min).",
+                "(L/min), or leave all three empty if no tubing was used.",
             )
             return
         if obj.metadata.get("diffusion_loss_corrected"):
@@ -343,6 +366,7 @@ class MetadataTab(QtWidgets.QWidget):
                 self, "Diffusion correction failed", traceback.format_exc(limit=1)
             )
             return
+        self._touch_active()
         self.main.refresh_all(reset_view=False)
 
     @staticmethod

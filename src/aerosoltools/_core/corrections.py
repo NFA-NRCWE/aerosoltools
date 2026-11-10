@@ -34,7 +34,10 @@ class CorrectionMixin(_Host):
 
         Args:
             D_tube (float): Inner diameter of the sampling tube in metres.
-            L (float): Length of the sampling tube in metres.
+            L (float): Length of the sampling tube in metres. ``0`` means no
+                tubing: every efficiency is 1, the data are left as measured
+                and only marked as corrected (``D_tube`` and ``Q`` are then
+                not used).
             Q (float): Volumetric flow through the tube in L/min.
             T (float): Gas temperature in Kelvin. Defaults to 293 K.
             P (float): Gas pressure in Pascal. Defaults to 101300 Pa.
@@ -61,9 +64,10 @@ class CorrectionMixin(_Host):
                 volumetric flow and particle diffusivity. The recorded
                 distribution is divided by this efficiency to estimate the
                 upstream concentration, and total_conc is recomputed from
-                the corrected bins. The size-dependent efficiency curve
-                and a flag indicating that diffusion correction has been
-                applied are stored in metadata.
+                the corrected bins. The size-dependent efficiency curve, a
+                flag indicating that diffusion correction has been applied
+                and the tubing it was computed for (``diffusion_tubing``;
+                ``None`` when ``L`` is 0) are stored in metadata.
 
             Theory:
                 The correction builds on classical mass-transfer
@@ -89,6 +93,15 @@ class CorrectionMixin(_Host):
                 )
                 elpi.plot_psd()
         """
+
+        if L == 0:
+            # No tubing: nothing is lost, so nothing to correct. Handled here
+            # because the residence parameter below would divide by zero.
+            corrected = self.copy_self() if not inplace else self
+            corrected._meta["diffusion_efficiency"] = [1.0] * len(self.bin_mids)
+            corrected._meta["diffusion_loss_corrected"] = True
+            corrected._meta["diffusion_tubing"] = None
+            return corrected
 
         # --- Geometry and flow definition ------------------------------------
         k = 1.380649e-23  # Boltzmann constant (J/K)
@@ -140,5 +153,12 @@ class CorrectionMixin(_Host):
         # --- Store efficiency and flag in metadata ---------------------------
         corrected._meta["diffusion_efficiency"] = eff.tolist()
         corrected._meta["diffusion_loss_corrected"] = True
+        corrected._meta["diffusion_tubing"] = {
+            "D_tube_m": float(D_tube),
+            "L_m": float(L),
+            "Q_lpm": float(Q),
+            "T_K": float(T),
+            "P_Pa": float(P),
+        }
 
         return corrected

@@ -2,9 +2,75 @@
 
 from __future__ import annotations
 
-from typing import Optional, Union
+from typing import List, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
+
+from ._sampling import sample_durations
+
+Period = Tuple[pd.Timestamp, pd.Timestamp]
+
+
+def _normalise_periods(periods) -> List[Period]:
+    """Turn a ``(start, end)`` tuple, a list of them, or None into a list."""
+    if isinstance(periods, tuple) and len(periods) == 2:
+        periods = [periods]
+    elif periods is None:
+        periods = []
+    return [(pd.Timestamp(s), pd.Timestamp(e)) for s, e in periods]
+
+
+def _periods_mask(time, periods: List[Period]) -> np.ndarray:
+    """Boolean mask of the samples whose time overlaps any of ``periods``.
+
+    A sample covers ``[t, t + duration)`` with the duration from
+    :func:`~aerosoltools._core._sampling.sample_durations`, so a period that
+    starts between two samples still marks the sample it falls in, the last
+    sample can be marked, and the sample just before a gap does not stretch
+    across it. A zero-length sample (a single-row record) counts as the
+    instant ``t``.
+    """
+    t = pd.DatetimeIndex(time)
+    mask = np.zeros(len(t), dtype=bool)
+    if not len(t) or not periods:
+        return mask
+    ends = t + pd.to_timedelta(sample_durations(t), unit="s")
+    instant = ends == t
+    for start, end in periods:
+        after_start = np.asarray(ends > start) | (np.asarray(t >= start) & instant)
+        mask |= after_start & np.asarray(t <= end)
+    return mask
+
+
+def _mask_to_periods(mask: pd.Series) -> List[Period]:
+    """Contiguous True runs of a boolean Series as ``(first, last)`` timestamps."""
+    mask = mask.fillna(False).astype(bool)
+    starts = mask.index[mask & ~mask.shift(fill_value=False)]
+    ends = mask.index[mask & ~mask.shift(-1, fill_value=False)]
+    return list(zip(starts, ends))
+
+
+def _merge_periods(periods: List[Period]) -> List[Period]:
+    """Sort periods and merge those that overlap or touch."""
+    merged: List[Period] = []
+    for start, end in sorted(periods):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _intersect_periods(a: List[Period], b: List[Period]) -> List[Period]:
+    """The time covered by both period lists, as merged periods."""
+    out = []
+    for s1, e1 in _merge_periods(a):
+        for s2, e2 in _merge_periods(b):
+            start, end = max(s1, s2), min(e1, e2)
+            if start <= end:
+                out.append((start, end))
+    return _merge_periods(out)
 
 
 class ActivityMixin:
@@ -43,12 +109,18 @@ class ActivityMixin:
         Notes:
             Detailed description:
                 For each activity key, a boolean Series is built over the
-                current time index. All timestamps falling between any of
-                the supplied (start, end) pairs (inclusive) are set to True,
-                and others to False. Depending on mode, this new mask is
-                merged with any existing column of the same name. The
-                normalized list of (start, end) periods is stored in
-                self.activity_periods[activity].
+                current time index. Each sample covers the time until the
+                next one (see :func:`~aerosoltools._core._sampling.sample_durations`:
+                the last sample, and a sample just before a gap, count for the
+                step before them), and it is set True when that time overlaps
+                any of the supplied (start, end) pairs. Depending on mode, this
+                new mask is merged with any existing column of the same name.
+                The periods stored in self.activity_periods[activity] always
+                describe the resulting mask: the periods given for "replace"
+                or a new activity, the merged periods for "union", and the
+                overlap of old and new periods for "intersection". That lets
+                operations that rebuild the time axis (e.g. :meth:`timerebin`)
+                re-mark every activity faithfully.
 
             Theory:
                 The method implements generic time segmentation. Activities
@@ -76,25 +148,11 @@ class ActivityMixin:
                 "Expected one of {'union', 'replace', 'intersection'}."
             )
 
-        for activity, periods in activity_periods.items():
-            # Initialize column with False on the timeline
-            col = pd.Series(False, index=self.time, dtype=bool)
-
-            # Normalize periods to a list of (start, end)
-            if isinstance(periods, tuple) and len(periods) == 2:
-                periods = [periods]
-            elif periods is None:
-                periods = []
-
-            # Mark True within each period
-            for start, end in periods:
-                start_ts = pd.Timestamp(start)
-                end_ts = pd.Timestamp(end)
-                mask = (self.time.to_series().shift(-1).to_numpy() >= start_ts) & (
-                    self.time <= end_ts
-                )
-                # mask = (self.time >= start_ts) & (self.time <= end_ts)
-                col[mask] = True
+        # Iterate over a snapshot: callers may pass self.activity_periods itself.
+        for activity, periods in list(activity_periods.items()):
+            periods = _normalise_periods(periods)
+            col = pd.Series(_periods_mask(self.time, periods), index=self.time)
+            stored = periods
 
             # Update or create column
             if activity in self._data.columns:
@@ -104,12 +162,17 @@ class ActivityMixin:
                     .fillna(False)
                     .astype(bool)
                 )
+                old = self._activity_periods.get(activity)
+                if old is None:
+                    old = _mask_to_periods(existing)
                 if mode == "replace":
                     updated = col
                 elif mode == "intersection":
                     updated = existing & col
+                    stored = _intersect_periods(old, periods)
                 else:  # "union"
                     updated = existing | col
+                    stored = _merge_periods(list(old) + periods)
                 # assign back (preserves position if column already exists)
                 self._data.loc[:, activity] = updated.values
             else:
@@ -119,7 +182,27 @@ class ActivityMixin:
             # Track metadata
             if activity not in self._activities:
                 self._activities.append(activity)
-            self._activity_periods[activity] = periods
+            self._activity_periods[activity] = stored
+
+    def _remark_activities(self) -> None:
+        """Re-mark every activity on the current time axis from its periods.
+
+        Used after an operation that rebuilds the time axis (e.g.
+        :meth:`timerebin`), where combining the old masks would be wrong: a new
+        time step with no original samples in it must not inherit a mask value.
+        "All data" covers every row. An activity without stored periods keeps
+        whatever mask the operation produced.
+        """
+        if "All data" in self._activities and len(self.time):
+            self._data["All data"] = True
+            self._activity_periods["All data"] = [(self.time.min(), self.time.max())]
+        replay = {
+            name: self._activity_periods[name]
+            for name in self._activities
+            if name != "All data" and name in self._activity_periods
+        }
+        if replay:
+            self.mark_activities(replay, mode="replace")
 
     def rename_activity(self, old_name: str, new_name: str) -> None:
         """Rename an existing activity, keeping its periods and mask intact.
@@ -365,18 +448,7 @@ class ActivityMixin:
         else:
             self._data["Peak"] = mask
 
-        periods = list(
-            zip(
-                mask.index[
-                    mask & ~mask.shift(fill_value=False)
-                ],  # starts: True preceded by False/NaN
-                mask.index[
-                    mask & ~mask.shift(-1, fill_value=False)
-                ],  # ends: True followed by False/NaN
-            )
-        )
-
-        self._activity_periods["Peak"] = periods
+        self._activity_periods["Peak"] = _mask_to_periods(mask)
 
     def Mark_threshold(
         self,
@@ -477,18 +549,7 @@ class ActivityMixin:
         else:
             self._data[activity] = mask
 
-        periods = list(
-            zip(
-                mask.index[
-                    mask & ~mask.shift(fill_value=False)
-                ],  # starts: True preceded by False/NaN
-                mask.index[
-                    mask & ~mask.shift(-1, fill_value=False)
-                ],  # ends: True followed by False/NaN
-            )
-        )
-
-        self._activity_periods[activity] = periods
+        self._activity_periods[activity] = _mask_to_periods(mask)
 
     # snake_case aliases for PEP 8 consistency
     peak_finder = Peak_finder

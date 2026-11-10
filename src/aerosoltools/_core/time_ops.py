@@ -121,12 +121,15 @@ class TimeOpsMixin:
             Detailed description:
                 Numeric columns in self.data are resampled using the chosen
                 method, while boolean columns are aggregated with a logical
-                maximum so that any True within a bin keeps the bin True.
-                The resulting DataFrame is reindexed to a fully regular
-                time grid between the floored start and end times. Extra
-                data, if present, are resampled in the same way and aligned
-                to the new index. Activity masks such as "All data" are
-                maintained and missing boolean values are filled with False.
+                maximum so that any True within a time step keeps it True; a
+                time step with no original samples is False. The resulting
+                DataFrame is reindexed to a fully regular time grid between
+                the floored start and end times. Extra data, if present, are
+                resampled in the same way and aligned to the new index.
+                Activities are then re-marked from their stored periods on the
+                new grid, so an empty time step inside a gap is part of an
+                activity only if one of its periods covers it, and "All data"
+                covers every row.
 
         Examples:
             Convert a high‑frequency logger to 1‑minute averages:
@@ -151,8 +154,10 @@ class TimeOpsMixin:
             if numeric_cols
             else pd.DataFrame()
         )
+        # An empty time step has no maximum (NaN); fill it False *before* the
+        # cast, which would otherwise turn NaN into True.
         rebinned_bool = (
-            self._data[bool_cols].resample(freq).max().astype(bool)
+            self._data[bool_cols].resample(freq).max().fillna(False).astype(bool)
             if bool_cols
             else pd.DataFrame()
         )
@@ -182,7 +187,11 @@ class TimeOpsMixin:
                 else pd.DataFrame(index=time_index)
             )
             r_bool = (
-                self._extra_data[bool_extra].resample(freq).max().astype(bool)
+                self._extra_data[bool_extra]
+                .resample(freq)
+                .max()
+                .fillna(False)
+                .astype(bool)
                 if bool_extra
                 else pd.DataFrame(index=time_index)
             )
@@ -195,29 +204,22 @@ class TimeOpsMixin:
                 if existing:
                     rebinned_extra[existing] = rebinned_extra[existing].fillna(False)
 
+        # Fill missing booleans (time steps added by the reindex above)
+        existing = [c for c in bool_cols if c in rebinned.columns]
+        if existing:
+            rebinned[existing] = rebinned[existing].fillna(False).astype(bool)
+
         # Assign results
-        if inplace:
-            self._data = rebinned
-
-            # Fill missing booleans
-            if "All data" in self._data:
-                self._data["All data"] = self._data["All data"].fillna(False)
-            if bool_cols:
-                existing = [c for c in bool_cols if c in self._data.columns]
-                if existing:
-                    self._data[existing] = self._data[existing].fillna(False)
-
-            if len(self._extra_data) > 0:
-                self._extra_data = rebinned_extra
-            self._drop_derived()  # recompute MASS/Pₓ from the rebinned data
-            return self
-        else:
-            obj = self.copy_self()
-            obj._data = rebinned
-            if len(self._extra_data) > 0:
-                obj._extra_data = rebinned_extra
-            obj._drop_derived()
-            return obj
+        target = self if inplace else self.copy_self()
+        target._data = rebinned
+        if len(self._extra_data) > 0:
+            target._extra_data = rebinned_extra
+        # Re-mark activities on the new grid from their periods: combining the
+        # old masks cannot tell an empty time step inside a period from one
+        # outside it.
+        target._remark_activities()
+        target._drop_derived()  # recompute MASS/Pₓ from the rebinned data
+        return target
 
     def timeshift(
         self,
@@ -254,8 +256,10 @@ class TimeOpsMixin:
                 A pandas.Timedelta is constructed from the combined offset:
                 total_shift = seconds + 60*minutes + 3600*hours.
                 This timedelta is added to the index of self.data, and
-                optionally to self.extra_data. Activity masks and other
-                columns are left unchanged; only timestamps move.
+                optionally to self.extra_data. Activities keep their absolute
+                times and are re-marked on the shifted axis; "All data" follows
+                the data and still covers every row. The running total of all
+                shifts applied is kept in ``metadata["time_shift_s"]``.
 
         Examples:
             Align measurements from two instruments with a known clock
@@ -278,8 +282,19 @@ class TimeOpsMixin:
         if shift_extra and len(target._extra_data) > 0:
             # Shift extra_data if it shares the same index
             target._extra_data.index = target._extra_data.index + delta
-        # Ensure that the resulting data still has the right activity label
+        # Activities keep their absolute times, so re-mark them on the shifted
+        # axis. "All data" is the exception: it follows the data, otherwise a
+        # forward shift would drop the rows moved past its old end.
+        if "All data" in target._activity_periods and len(target.time):
+            target._activity_periods["All data"] = [
+                (target.time.min(), target.time.max())
+            ]
         target.mark_activities(target.activity_periods, "replace")
+        # Running total of every shift applied, so a processed dataset records
+        # how far it was moved from the file's clock.
+        target._meta["time_shift_s"] = float(
+            target._meta.get("time_shift_s", 0.0)
+        ) + float(total_seconds)
         # Derived columns are NOT invalidated: a shift only re-times, and
         # extra_data (incl. cached MASS/Pₓ) is shifted along, so values stay valid.
         return target
