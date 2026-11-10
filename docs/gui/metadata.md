@@ -47,10 +47,31 @@ material you actually measured.
 
 Tick **apply to all datasets** to push the same value to every dataset in the
 project at once, which is normally what you want when several instruments
-sampled the same aerosol.
+sampled the same aerosol. ELPI datasets are left out (below).
 
-For an **ELPI**, density does more than scale mass: the instrument's size bins
-are themselves density-dependent, so changing it recomputes the particle sizes.
+### ELPI
+
+For an **ELPI**, density does more than scale mass: the impactor sorts particles
+by how they move in air, so the particle *sizes* — and from them the particle
+*numbers* — are calculated for one density. Hence:
+
+- **A file exported by the Dekati software** keeps the density it was
+  calculated at. The control shows it but cannot change it; re-export from the
+  Dekati software at the density you need.
+- **A raw file** (stage currents, converted to particle numbers in aerosoltools)
+  can be recalculated for another density, after a confirmation: the sizes and
+  numbers are then aerosoltools' calculation, not the Dekati software's. The
+  density the file was calculated at is kept in the metadata
+  (`density_original`). To use different densities for different periods,
+  split the dataset with **Extract range** on the Time series tab first.
+- **Bin edges** are the impactor's stage cut-offs converted to the density
+  (the lowest at the 6 nm filter limit). At high density stage 2's cut-off can
+  fall below 6 nm, leaving stage 1 without a valid size range: its edges are
+  then kept in order, its midpoint is the Dekati software's, and a warning says
+  so.
+
+In scripts, changing an export's density still works but warns that it will be
+refused in a future version.
 
 ## Show axis (APS)
 
@@ -75,7 +96,13 @@ for the smallest sizes and long or narrow tubing. Enter the **tube length** (m),
 **inner diameter** (mm) and **flow** (L/min), then click **Apply diffusion
 correction**: each size bin is divided by its transmission efficiency to recover
 the concentration upstream of the tube. The per-bin efficiencies then appear in
-the size table.
+the size table, and the tubing used is recorded in the metadata
+(`diffusion_tubing`).
+
+**No tubing?** Leave all three fields empty (or enter a length of 0) and click
+the button: you are asked *"No tubing values were provided, mark the data as
+corrected?"* — Yes leaves the data as measured, sets every efficiency to 1 and
+marks the dataset as corrected.
 
 Also structural — **Reload** undoes it.
 

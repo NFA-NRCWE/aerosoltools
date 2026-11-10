@@ -25,6 +25,8 @@ __all__ = [
     "base_dtype",
     "BASIS_QUANTITY",
     "is_2d",
+    "is_elpi",
+    "elpi_from_raw",
     "is_particle",
     "describe",
     "measurement_label",
@@ -121,6 +123,23 @@ def draw_threshold(ax, value, label: str | None = None) -> None:
 def is_2d(obj) -> bool:
     """Return True if ``obj`` is a size-resolved :class:`Aerosol2D`."""
     return isinstance(obj, Aerosol2D)
+
+
+def is_elpi(obj) -> bool:
+    """True if ``obj`` is an ELPI dataset (whose sizes depend on the density)."""
+    meta = getattr(obj, "metadata", None) or {}
+    return str(meta.get("instrument", "")).upper() == "ELPI"
+
+
+def elpi_from_raw(obj) -> bool:
+    """True for an ELPI dataset converted here from a raw current file.
+
+    Only those may have their density changed in the GUI: an export was
+    converted by the Dekati software at its density, so a different density
+    means re-exporting it there (GitHub #43).
+    """
+    meta = getattr(obj, "metadata", None) or {}
+    return is_elpi(obj) and meta.get("source_quantity") == "raw_current_fA"
 
 
 def is_particle(obj) -> bool:

@@ -1127,22 +1127,28 @@ class MainWindow(QtWidgets.QMainWindow):
     @staticmethod
     def _is_elpi(obj) -> bool:
         """True if ``obj`` is an ELPI dataset (whose sizes are density-dependent)."""
-        return str(getattr(obj, "metadata", {}).get("instrument", "")).upper() == "ELPI"
+        return helpers.is_elpi(obj)
 
     def apply_density(self, value: float, all_datasets: bool = False) -> None:
         """Set the particle density on the active (or all) dataset(s) and refresh.
 
-        ELPI datasets are always included, because the ELPI reports density-
-        dependent particle sizes; other 2D datasets take the new density for
-        mass-based conversions only. Used by the Metadata tab's density control.
+        Other 2D datasets take the new density for mass-based conversions only.
+        An ELPI dataset's sizes and numbers depend on its density, so it changes
+        only as the active dataset, and only when it came from a raw file: an
+        export keeps the density the Dekati software calculated it at, and "all
+        datasets" never reaches an ELPI (GitHub #43). It used to recalculate
+        every ELPI in the project, whether asked to or not. Used by the Metadata
+        tab's density control, which asks before changing a raw ELPI.
         """
         active = self.project.active
         if active is None:
             return
-        targets = list(self.project.datasets) if all_datasets else [active]
-        for ds in self.project.datasets:  # always recalc ELPI sizes
-            if ds not in targets and self._is_elpi(ds.obj):
-                targets.append(ds)
+        targets = [
+            ds
+            for ds in (list(self.project.datasets) if all_datasets else [active])
+            if not helpers.is_elpi(ds.obj)
+            or (ds is active and helpers.elpi_from_raw(ds.obj))
+        ]
         try:
             for ds in targets:
                 if helpers.is_2d(ds.obj):

@@ -205,6 +205,25 @@ def _get_ELPI_bin_edges_and_mids_nm(meta: dict) -> tuple[np.ndarray, np.ndarray]
     return bin_edges, bin_mids
 
 
+def _density_bin_edges(meta: dict) -> tuple[np.ndarray, np.ndarray]:
+    """Bin edges and midpoints (nm) for the density the file was calculated at.
+
+    The midpoints are the ELPI software's (``CalculatedDi``). At unit density
+    the edges are the cutpoints themselves; otherwise they are the cutpoints
+    converted to the file's density (the physical stage limits, see
+    :func:`_ELPI_stage_cuts_nm`) -- the same edges a density change in
+    aerosoltools produces, instead of the old estimate from the midpoints.
+    """
+    bin_edges, bin_mids = _get_ELPI_bin_edges_and_mids_nm(meta)
+    density = float(meta.get("Density(g/cm^3)", 1.0))
+    if np.isfinite(density) and density > 0 and density != 1.0:
+        bin_edges, collapsed = _ELPI_ordered_edges(_ELPI_stage_cuts_nm(meta, density))
+        warnings.warn(
+            _ELPI_density_warning(density, collapsed), RuntimeWarning, stacklevel=4
+        )
+    return bin_edges, bin_mids
+
+
 def _extract_ELPI_stage_block(df: pd.DataFrame) -> pd.DataFrame:
     """Return the main Stage1-Stage14 block immediately after the CAL marker."""
     # The ELPI files also contain a later CHARMEAS Stage1-Stage14 block. The
@@ -388,6 +407,54 @@ def _stokes_from_aerodynamic(dpa_um, density: float) -> np.ndarray:
     return d
 
 
+def _ELPI_stage_cuts_nm(meta: dict, density: float) -> np.ndarray:
+    """The stage limits (nm) at ``density``, before the stage-1 rule.
+
+    Each fixed aerodynamic cutpoint (``D50values``) is converted to its Stokes
+    diameter at ``density``; the lowest is pinned at the filter limit
+    (``FilterLow``, 6 nm), which the ELPI does not rescale. The geometric means
+    of these limits are the ELPI software's own stage midpoints (checked against
+    its ``CalculatedDi`` to 0.21 % on stages 2-14 at five densities, GitHub
+    #43) -- including stage 1 at high density, where the limits are inverted.
+    """
+    aero_cut_um = _as_float_array(meta["D50values(um)"])
+    try:
+        filter_low_um = float(_as_float_array(meta["FilterLow(um)"]).flat[0])
+    except (KeyError, ValueError, IndexError):
+        filter_low_um = float(aero_cut_um[0])
+    cut_um = _stokes_from_aerodynamic(aero_cut_um, density)
+    cut_um[0] = filter_low_um
+    return cut_um * 1000.0
+
+
+def _ELPI_ordered_edges(cuts_nm) -> tuple[np.ndarray, bool]:
+    """Bin edges from the stage limits, kept in increasing order.
+
+    At high density stage 2's cut-off falls to or below the 6 nm filter limit,
+    so stage 1 has no valid size range left (the limits run backwards). Its
+    lower edge is then extended below stage 2's cut-off by the ratio of the next
+    stage, which keeps the edges ordered; the second value returned says this
+    happened, i.e. stage 1 is not well defined at this density.
+    """
+    edges = np.array(cuts_nm, dtype=float)
+    collapsed = bool(edges[1] <= edges[0])
+    if collapsed:
+        edges[0] = edges[1] ** 2 / edges[2]
+    return edges, collapsed
+
+
+def _ELPI_density_warning(density: float, collapsed: bool) -> str:
+    """The loader's note for an ELPI file calculated at a density other than 1."""
+    text = (
+        f"ELPI density is not 1.0 g/cm³ ({density:g}): sizes are as calculated "
+        "by the ELPI software; bin edges are its stage cut-offs converted to "
+        "this density. Keep this in mind when combining with other ELPI datasets."
+    )
+    if collapsed:
+        text += " Stage 1 has no well-defined size range at this density."
+    return text
+
+
 def recalculate_ELPI_density(elpi, new_density: float) -> bool:
     """Recompute an ELPI dataset's diameters and number for a new density.
 
@@ -431,7 +498,18 @@ def recalculate_ELPI_density(elpi, new_density: float) -> bool:
         Operates in place; number is re-attributed only while the data are plain
         (unnormalized) number (``dN``) — the state right after loading. Set the
         density before converting the dtype (e.g. to ``dM``) for the most
-        consistent result.
+        consistent result; otherwise a ``RuntimeWarning`` says the values were
+        not rescaled.
+
+        A dataset converted *by the ELPI software* (an export, rather than a
+        raw current file converted here) should be re-exported at the density
+        needed instead: recalculating it emits a ``DeprecationWarning``, and
+        will be refused in a future version (GitHub #43). The density the file
+        was calculated at is kept in ``metadata["density_original"]``.
+
+        At high density stage 1 has no valid size range (see
+        :func:`_ELPI_ordered_edges`); its edges are then kept ordered, its
+        midpoint is the ELPI software's, and a ``RuntimeWarning`` says so.
     """
     meta = elpi._meta
     if str(meta.get("instrument", "")).upper() != "ELPI":
@@ -447,26 +525,39 @@ def recalculate_ELPI_density(elpi, new_density: float) -> bool:
         meta["density"] = rho_new
         return True
 
+    if meta.get("source_quantity") != "raw_current_fA":
+        warnings.warn(
+            "Changing the density of an ELPI dataset converted by the Dekati "
+            "software recalculates its sizes and numbers in aerosoltools, "
+            "approximating the ELPI software. This will be refused in a future "
+            "version: re-export from the Dekati software at the density you need.",
+            DeprecationWarning,
+            stacklevel=4,
+        )
+    if np.isfinite(rho_old):
+        meta.setdefault("density_original", rho_old)
+
     bin_mids_old = np.asarray(meta["bin_mids"], dtype=float)
 
     # Rebuild the size axis from the fixed AERODYNAMIC cutpoints (density-
-    # independent) rather than from the current midpoints. Convert each cutpoint
-    # to its Stokes diameter at the new density, pin the lowest cutpoint at the
-    # fixed 6 nm filter cutpoint (the ELPI never rescales it), and take the
-    # geometric-mean midpoints. This matches Dekati's own calculation and is
-    # path-independent (e.g. 0.16 → 1.0 reproduces a fresh unit-density load).
-    aero_cut_um = _as_float_array(meta["D50values(um)"])
-    try:
-        filter_low_um = float(_as_float_array(meta["FilterLow(um)"]).flat[0])
-    except (KeyError, ValueError, IndexError):
-        filter_low_um = float(aero_cut_um[0])
+    # independent) rather than from the current midpoints, the way the ELPI
+    # software does: path-independent (e.g. 0.16 → 1.0 reproduces a fresh
+    # unit-density load). The midpoints come from the pinned limits -- the ELPI
+    # software's values -- and only the edges get the stage-1 rule.
+    cut_nm = _ELPI_stage_cuts_nm(meta, rho_new)
+    mids_nm = np.sqrt(cut_nm[1:] * cut_nm[:-1])
+    edges_nm, collapsed = _ELPI_ordered_edges(cut_nm)
+    if collapsed:
+        warnings.warn(
+            f"At {rho_new:g} g/cm³ stage 1 of the ELPI has no well-defined size "
+            "range: stage 2's cut-off falls below the 6 nm filter limit. Its "
+            "edges are kept in order and its midpoint is the ELPI software's.",
+            RuntimeWarning,
+            stacklevel=4,
+        )
 
-    cut_um = _stokes_from_aerodynamic(aero_cut_um, rho_new)
-    cut_um[0] = filter_low_um
-    mids_um = np.sqrt(cut_um[1:] * cut_um[:-1])
-
-    bin_mids_new = np.round(mids_um * 1000.0, 1)
-    bin_edges_new = np.round(cut_um * 1000.0, 1)
+    bin_mids_new = np.round(mids_nm, 1)
+    bin_edges_new = np.round(edges_nm, 1)
 
     old_headers = [str(x) for x in bin_mids_old]
     new_headers = [str(x) for x in bin_mids_new]
@@ -478,6 +569,14 @@ def recalculate_ELPI_density(elpi, new_density: float) -> bool:
     # data are plain (unnormalized) number.
     dtype = str(elpi.dtype)
     is_plain_number = ("dN" in dtype) and ("dlogDp" not in dtype)
+    if not is_plain_number:
+        warnings.warn(
+            f"The ELPI data are {dtype}, not plain number (dN): the size axis "
+            "was moved to the new density but the values were not rescaled. Set "
+            "the density before converting the dtype.",
+            RuntimeWarning,
+            stacklevel=4,
+        )
     if is_plain_number and len(present) == len(old_headers):
         eff_params = meta.get("Efficiency(Dp/mult/exp)")
         eff_old = _ELPI_charger_efficiency(bin_mids_old / 1000.0, params=eff_params)
@@ -544,19 +643,7 @@ def load_elpi_file_txt(
     encoding, delimiter = sniff(file, encoding, delimiter)
     if meta is None:
         meta = _load_ELPI_metadata(file, delimiter, encoding)
-    bin_edges, bin_mids = _get_ELPI_bin_edges_and_mids_nm(meta)
-
-    # Recalculate bin edges for non-unit density, preserving existing behavior.
-    if meta["Density(g/cm^3)"] != 1.0:
-        bin_edges[1:-1] = np.sqrt(bin_mids[1:] * bin_mids[:-1])
-        bin_edges[0] = bin_edges[1] ** 2 / bin_edges[2]
-        bin_edges[-1] = bin_edges[-2] ** 2 / bin_edges[-3]
-        warnings.warn(
-            "ELPI density is not 1.0 g/cm3; bin edges were estimated from "
-            "geometric means of CalculatedDi values.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
+    bin_edges, bin_mids = _density_bin_edges(meta)
 
     df = _read_ELPI_table(file, delimiter, encoding)
     dist_data = _extract_ELPI_stage_block(df)
@@ -615,7 +702,7 @@ def load_elpi_file_dat(
     encoding, delimiter = sniff(file, encoding, delimiter)
     if meta is None:
         meta = _load_ELPI_metadata(file, delimiter, encoding)
-    bin_edges, bin_mids = _get_ELPI_bin_edges_and_mids_nm(meta)
+    bin_edges, bin_mids = _density_bin_edges(meta)
 
     df = _read_ELPI_table(file, delimiter, encoding)
     current_data = _extract_ELPI_stage_block(df)
@@ -687,7 +774,19 @@ def _build_ELPI_aerosol2d(
     # raw-current files are already converted above to number dN.
     if source_quantity != "raw_current_fA":
         elpi._convert_to_number_concentration()
-        elpi.unnormalize_logdp()
+        # A per-dlogDp export is undone over the *aerodynamic* stage widths,
+        # the way the raw files' current is (whose conversion reproduces the
+        # ELPI software's number export), not over the density-converted limits
+        # -- at unit density the two are the same. Pending confirmation of how
+        # the ELPI software normalises exports at other densities (GitHub #43).
+        physical = elpi._meta["bin_edges"]
+        elpi._meta["bin_edges"] = np.round(
+            _as_float_array(meta["D50values(um)"]) * 1000.0, 1
+        )
+        try:
+            elpi.unnormalize_logdp()
+        finally:
+            elpi._meta["bin_edges"] = physical
 
     if extra_data:
         extra_df.set_index("Datetime", inplace=True)

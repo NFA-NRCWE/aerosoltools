@@ -44,6 +44,17 @@ def _format_value(value) -> str:
 class MetadataTab(QtWidgets.QWidget):
     """Metadata + size-bin inspection, density control and size-bin cropping."""
 
+    _DENSITY_TIP = (
+        "Particle density used for mass-based conversions (and, for an ELPI "
+        "dataset converted from a raw file, to recompute its density-dependent "
+        "particle sizes)."
+    )
+    _ELPI_EXPORT_TIP = (
+        "The density this ELPI export was calculated at by the Dekati software. "
+        "Its sizes and numbers depend on it, so it cannot be changed here: "
+        "re-export from the Dekati software at the density you need."
+    )
+
     def __init__(self, main):
         """Build the density/axis/crop controls and the metadata + bin tables."""
         super().__init__()
@@ -75,14 +86,16 @@ class MetadataTab(QtWidgets.QWidget):
         drow.addWidget(QtWidgets.QLabel("Particle density (g/cm³):"))
         self.density_spin = QtWidgets.QDoubleSpinBox()
         self.density_spin.setRange(0.1, 25.0)
+        self.density_spin.setDecimals(4)
         self.density_spin.setSingleStep(0.1)
         self.density_spin.setValue(1.0)
-        self.density_spin.setToolTip(
-            "Particle density used for mass-based conversions (and, for the "
-            "ELPI, to recompute the density-dependent particle sizes)."
-        )
+        self.density_spin.setToolTip(self._DENSITY_TIP)
         drow.addWidget(self.density_spin)
         self.apply_all = QtWidgets.QCheckBox("apply to all datasets")
+        self.apply_all.setToolTip(
+            "Also set the density on every other size-resolved dataset. ELPI "
+            "datasets are left alone: their sizes depend on the density."
+        )
         drow.addWidget(self.apply_all)
         self.apply_btn = QtWidgets.QPushButton("Set density")
         self.apply_btn.clicked.connect(self._apply_density)
@@ -238,11 +251,27 @@ class MetadataTab(QtWidgets.QWidget):
 
         The value is rounded so repeated spin-box stepping cannot store a noisy
         density (e.g. ``0.9999999999999998``) that then shows with many digits.
+        A raw-file ELPI dataset asks first: its sizes and numbers would be
+        recalculated here rather than by the Dekati software (GitHub #43).
         """
-        self.main.apply_density(
-            round(float(self.density_spin.value()), 4),
-            all_datasets=self.apply_all.isChecked(),
-        )
+        value = round(float(self.density_spin.value()), 4)
+        obj = self.obj
+        if (
+            helpers.elpi_from_raw(obj)
+            and not np.isclose(value, float(getattr(obj, "density", value)))
+            and QtWidgets.QMessageBox.question(
+                self,
+                "ELPI density",
+                "This dataset was converted from a raw ELPI file in aerosoltools. "
+                "Changing its density recalculates its particle sizes and numbers "
+                "here, not in the Dekati software — consider calculating it with "
+                "the Dekati software instead.\n\nChange the density anyway?",
+            )
+            != QtWidgets.QMessageBox.Yes
+        ):
+            self.density_spin.setValue(float(obj.density))
+            return
+        self.main.apply_density(value, all_datasets=self.apply_all.isChecked())
 
     def _on_axis_change(self) -> None:
         """Switch the active APS axis (aerodynamic/optical) for all tabs."""
@@ -402,6 +431,14 @@ class MetadataTab(QtWidgets.QWidget):
             self.density_spin.blockSignals(True)
             self.density_spin.setValue(float(getattr(obj, "density", 1.0)))
             self.density_spin.blockSignals(False)
+            # An ELPI export keeps the density the Dekati software calculated
+            # it at: shown, not editable (GitHub #43).
+            locked = helpers.is_elpi(obj) and not helpers.elpi_from_raw(obj)
+            for widget in (self.density_spin, self.apply_all, self.apply_btn):
+                widget.setEnabled(not locked)
+            self.density_spin.setToolTip(
+                self._ELPI_EXPORT_TIP if locked else self._DENSITY_TIP
+            )
 
         is_3d = getattr(obj, "is_correlated", False)
         self.axis_row.setVisible(is_3d)
