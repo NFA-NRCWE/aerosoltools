@@ -104,3 +104,16 @@ def limits(axes, *, log_x=False, log_y=False, margin=0.05, y_anchor_zero=False):
 def y_limits(axes, *, log_y=False, margin=0.05, anchor_zero=True):
     """Convenience wrapper returning just the y-limits (see :func:`limits`)."""
     return limits(axes, log_y=log_y, margin=margin, y_anchor_zero=anchor_zero)[1]
+
+
+def y_range(values, *, log_y=False, margin=0.05, anchor_zero=False):
+    """Tight y-limits for an array of values, or None when none are finite.
+
+    The same policy as :func:`limits`, for a caller that has already picked
+    the values to fit (e.g. only those inside the current time window).
+    """
+    vals = np.asarray(values, dtype=float)
+    vals = vals[np.isfinite(vals)]
+    if not vals.size:
+        return None
+    return _log_range(vals) if log_y else _linear_range(vals, margin, anchor_zero)

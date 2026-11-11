@@ -136,6 +136,12 @@ a row per bin to the table. This shows whether small and large particles decayed
 at the same rate — they often do not, since deposition is size-dependent. Bins
 fitting poorly (R² < 0.5) are flagged and excluded.
 
+Each bin is fitted on **the same metric as the total**: with *Mass
+concentration* chosen, every bin is that bin's mass; with a PM fraction, the bin
+weighted by the same size-selection curve. The bins therefore add up to the
+total being fitted. Picking a bin (below) rescales the y-axis to that bin, keeping
+the time zoom; picking **Total** rescales it back.
+
 **Emission start and source-off are inherited from the total fit** and held
 fixed: one emission event starts and stops once, whatever size it produced, and
 letting each bin find its own timing just lets noise on a small bin move it.

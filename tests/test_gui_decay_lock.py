@@ -205,3 +205,40 @@ def test_the_lock_and_bin_adjustments_are_saved(tab):
     assert live["overrides"]["_lock_bg"] is True
     assert live["bg_activity"] == "Background"
     assert live["bin_overrides"]["86.6"]["rate"] == pytest.approx(1e-3)
+
+
+# -- follow-up: bins fitted on the chosen metric, y-axis follows the target ---
+def test_bins_are_fitted_on_the_metric_of_the_total(tab):
+    tab.metric_kind.setCurrentIndex(tab.metric_kind.findData("MASS"))
+    tab.per_bin.setChecked(True)
+    total = tab._results[0]
+    bins = [r for _m, r, _x in tab._bin_results[0] if r is not None]
+
+    assert total["unit"] == "µg/m³"
+    assert {r["unit"] for r in bins} == {"µg/m³"}  # was number (cm⁻³)
+    # The per-bin series add up to the fitted total, so the bins' peaks do too
+    # (to within what the separate fits allow), not to a number concentration.
+    frame, _unit = tab._bin_frame()
+    measured = tab.obj._get_metric_series("MASS")[0]
+    assert np.allclose(frame.sum(axis=1, min_count=1), measured, equal_nan=True)
+    peak_sum = sum(r["peak_concentration"] for r in bins)
+    assert 0.5 < peak_sum / total["peak_concentration"] < 2.0
+
+
+def test_y_axis_follows_the_switch_between_total_and_a_bin(tab):
+    tab.per_bin.setChecked(True)
+    tab.ax.set_xlim(mdates.date2num(_WINDOW[0]), mdates.date2num(_WINDOW[1]))
+    tab._draw()
+    total_top = tab.ax.get_ylim()[1]
+
+    header = tab.obj._sizebin_headers[1]  # a small, low-count bin
+    tab.bin_pick.setCurrentIndex(tab.bin_pick.findData(header))
+    xlim = tab.ax.get_xlim()
+    bin_top = tab.ax.get_ylim()[1]
+    assert bin_top < total_top / 5  # rescaled to the bin, not the total
+    assert xlim == pytest.approx(
+        (mdates.date2num(_WINDOW[0]), mdates.date2num(_WINDOW[1]))
+    )  # the time zoom is kept
+
+    tab.bin_pick.setCurrentIndex(0)  # back to Total
+    assert tab.ax.get_ylim()[1] == pytest.approx(total_top, rel=0.05)

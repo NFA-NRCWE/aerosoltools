@@ -32,6 +32,7 @@ from ..._core._sampling import time_weighted_mean
 from ..logic import helpers
 from ..qt import QtCore, QtWidgets
 from ..view.numbers import parse_number
+from . import _autoscale
 from ._base import _export_table, _PlotTab
 
 #: Fraction metrics that need a cut-off diameter alongside the kind.
@@ -786,11 +787,25 @@ class DecayTab(_PlotTab):
         self._sync_bin_pick()
         if not self.per_bin.isChecked():
             self.bin_pick.setCurrentIndex(0)
-        self._recompute_all_and_draw()
+        self._recompute_all()
+        self._draw(rescale_y=True)
 
     def _on_bin_pick(self, *_a) -> None:
-        """A different fit target was picked: redraw against it."""
-        self._draw()
+        """A different fit target was picked: redraw against it.
+
+        A size bin is often orders of magnitude below the total, so the y-axis
+        is fitted to what is now shown (keeping the time zoom).
+        """
+        self._draw(rescale_y=True)
+
+    def _bin_frame(self):
+        """``(per-bin series, unit)`` for the chosen metric.
+
+        Each size bin's share of the metric the total is fitted on -- mass per
+        bin for a mass fit, the weighted bin for a PM fraction -- so the bins
+        add up to the total rather than always being number (GitHub #30).
+        """
+        return self.obj._metric_bin_series(self._build_metric())
 
     # -- rendering -------------------------------------------------------
     def refresh(self) -> None:
@@ -924,6 +939,7 @@ class DecayTab(_PlotTab):
         out = []
         per_bin_ov = spec.get("bin_overrides", {})
         mids = np.asarray(obj.bin_mids, dtype=float)
+        frame, bin_unit = self._bin_frame()
         for header, mid in zip(obj._sizebin_headers, mids):
             # A bin the user has adjusted keeps their values; the rest are
             # fitted as before (GitHub #30). Only the timing and the decay rate
@@ -933,7 +949,7 @@ class DecayTab(_PlotTab):
             rate = mine.get("rate")
             if rate is None:
                 rate = ov.get("rate")
-            background, fixed = self._locked_background(spec, mine, obj.data[header])
+            background, fixed = self._locked_background(spec, mine, frame[header])
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
                     res = obj.fit_decay(
@@ -950,8 +966,8 @@ class DecayTab(_PlotTab):
                         decay_rate=rate,
                         optimize=bool(mine.get("_optimized", True)),
                         snap_to_samples=False,
-                        series=obj.data[header],
-                        unit=obj.unit,
+                        series=frame[header],
+                        unit=bin_unit,
                         fix_background=fixed,
                     )
             except Exception:
@@ -1501,8 +1517,14 @@ class DecayTab(_PlotTab):
         return pd.Timestamp(mdates.num2date(xnum)).tz_localize(None)
 
     # -- drawing ----------------------------------------------------------
-    def _draw(self, reset: bool = False) -> None:
-        """Redraw the series, every fit region/curve, and the selected handles."""
+    def _draw(self, reset: bool = False, rescale_y: bool = False) -> None:
+        """Redraw the series, every fit region/curve, and the selected handles.
+
+        Args:
+            reset: Rescale both axes to the data (else keep the current view).
+            rescale_y: Keep the time zoom but fit the y-axis to what is shown
+                in it -- used when switching between the total and a size bin.
+        """
         if self.obj is None:
             return
         prev = None
@@ -1517,12 +1539,38 @@ class DecayTab(_PlotTab):
             return
         if prev is not None:
             self.ax.set_xlim(prev[0])
-            self.ax.set_ylim(prev[1])
+            ylim = self._visible_y_range() if rescale_y else None
+            self.ax.set_ylim(ylim or prev[1])
         else:
             self._sync_toolbar_home()
         self.canvas.draw_idle()
         self._rebuild_table()
         self._update_status()
+
+    def _visible_y_range(self):
+        """y-limits fitted to the trace and curves inside the current x-range."""
+        lo, hi = self.ax.get_xlim()
+        values = []
+        for line in self.ax.get_lines():
+            if line.get_transform() is not self.ax.transData:
+                continue  # axhline/axvline: one coordinate is axes-relative
+            x = np.asarray(line.get_xdata())
+            x = (
+                x.astype(float)
+                if np.issubdtype(x.dtype, np.number)
+                else mdates.date2num(x)
+            )
+            y = np.asarray(line.get_ydata(), dtype=float)
+            values.append(y[(x >= lo) & (x <= hi)])
+        if self._bg_line is not None:  # keep the background level in view
+            values.append(np.asarray(self._bg_line.get_ydata(), dtype=float)[:1])
+        if not values:
+            return None
+        return _autoscale.y_range(
+            np.concatenate(values),
+            log_y=self.log_y.isChecked(),
+            anchor_zero=True,
+        )
 
     def _draw_on(self) -> None:
         """Paint the base series, all fit regions/curves and the selected handles."""
@@ -1535,8 +1583,9 @@ class DecayTab(_PlotTab):
         times, values, unit, metric = self._series()
         header = self._active_bin()
         if header is not None:
-            # Adjusting a bin's fit means seeing that bin, not the total.
-            series = pd.to_numeric(self.obj.data[header], errors="coerce")
+            # Adjusting a bin's fit means seeing that bin -- in the metric being
+            # fitted -- not the total.
+            series = pd.to_numeric(self._bin_frame()[0][header], errors="coerce")
             finite = np.isfinite(series.to_numpy(dtype=float))
             times = self.obj.time[finite]
             values = series.to_numpy(dtype=float)[finite]

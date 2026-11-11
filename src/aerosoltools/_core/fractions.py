@@ -310,6 +310,69 @@ class FractionMixin:
         return self
 
     @override
+    def _metric_bin_series(self, metric_name: str) -> tuple[pd.DataFrame, str]:
+        """Each size bin's contribution to a PNC/MASS/Pₓ metric, and its unit.
+
+        The columns are the size-bin headers. Summed across the bins they give
+        :meth:`_get_metric_series` for the same metric: number per bin for
+        ``"PNC"``, mass per bin for ``"MASS"``, and for a Pₓ metric the bin in
+        that fraction's basis weighted by the same penetration curve
+        (:meth:`_px_fraction_series`). So a per-bin analysis -- the decay tab's
+        per-bin fits -- works on the quantity the total is fitted on rather than
+        always on number (GitHub #30). The under-range catch-all has no size, so
+        it contributes to the number total only (GitHub #1).
+
+        Args:
+            metric_name (str): ``"PNC"``, ``"MASS"``, or a Pₓ metric such as
+                ``"PM2.5"`` or ``"PN0.1-1"`` (case-insensitive).
+
+        Returns:
+            tuple[pandas.DataFrame, str]: Per-bin series indexed by
+            :attr:`time`, and the metric's unit.
+
+        Raises:
+            ValueError: If ``metric_name`` is not a supported metric.
+        """
+        mu = metric_name.upper()
+        base_arr, headers, _ = self._as_base_array()
+        mids = np.asarray(self.bin_mids, dtype=float)
+        weights = None
+        if mu == "PNC":
+            target, unit = "dN", "cm⁻³"
+        elif mu == "MASS":
+            target, unit = "dM", "µg/m³"
+        else:
+            parsed = self._parse_px_metric_scalar(mu)
+            if parsed is None:
+                raise ValueError(f"Unsupported metric string '{metric_name}'.")
+            dchar, upper_cut, lower_cut = parsed
+            target = {"M": "dM", "N": "dN", "S": "dS", "V": "dV"}[dchar]
+            unit = PX_UNITS[dchar]
+
+            def _penetration(cut_um: float) -> np.ndarray:
+                y = np.log(mids / (cut_um * 1000.0)) / (np.sqrt(2.0) * np.log(1.5))
+                return 0.5 * (1.0 + np.vectorize(erf)(-y))
+
+            weights = _penetration(upper_cut)
+            if lower_cut > 0:
+                weights = weights - _penetration(lower_cut)
+
+        current = str(self.dtype).replace("/dlogDp", "")
+        arr = (
+            base_arr
+            if current == target
+            else self._convert_array(
+                base_arr, self.bin_mids, current, target, self.density
+            )
+        )
+        if mu != "PNC":
+            sized = self._sized_bins
+            if not sized.all() and sized.shape[0] == arr.shape[1]:
+                arr = np.where(sized[None, :], arr, np.nan)
+        if weights is not None:
+            arr = arr * weights[None, :]
+        return pd.DataFrame(arr, index=self.time, columns=headers), unit
+
     def _get_metric_series(self, metric_name: str) -> tuple[pd.Series, str]:
         """Return a time series and unit for a PNC/MASS/Pₓ metric.
 
