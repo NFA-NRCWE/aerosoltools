@@ -39,8 +39,8 @@ particles or a few large ones.
 Changes what each band means:
 
 - **Off** (default) — each band is the fraction **between** successive cut-offs:
-  `0–PM0.5`, `PM0.5–PM2.5`, `PM2.5–PM10`. The bands are independent and stack to
-  the total.
+  `PM0.5` (everything below the first), `PM0.5–PM2.5`, `PM2.5–PM10`. The bands are
+  independent and stack to the total.
 - **On** — each band is **everything below** its cut-off: PM₀.₅, PM₂.₅, PM₁₀.
   The bands overlap, each containing the ones below it.
 
@@ -67,6 +67,7 @@ mode that is the mean PM value itself (e.g. `PM2.5 (mean 19 µg/m³)`).
   so a stretch logged more densely does not count for more. The sample just
   before a gap (a step longer than five typical sampling intervals), and the last
   sample, count for the step before them rather than for the gap.
+- The legend always lists the smallest size range first, in both modes.
 - Zooming only rewrites the labels: the bands keep their drawing order.
 
 An exported plot keeps the means of the window it was exported at.

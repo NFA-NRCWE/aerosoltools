@@ -92,3 +92,21 @@ def test_deposition_ambient_gets_a_mean_and_follows_the_zoom(win):
     zoomed, title = _texts(tab.ax)
     assert title == "Means for 08:45–09:35"
     assert zoomed[-1] != full[-1]
+
+
+def test_legend_lists_the_smallest_band_first_in_both_modes(win):
+    tab = _tab(win, "pm")
+    differential = [t.split(" (")[0] for t in _texts(tab.ax)[0]]
+    assert differential == ["PM0.5", "PM0.5–PM2.5", "PM2.5–PM10"]  # not "0–PM0.5"
+
+    tab.cumulative.setChecked(True)
+    cumulative = [t.split(" (")[0] for t in _texts(tab.ax)[0]]
+    assert cumulative == ["PM0.5", "PM2.5", "PM10"]
+
+
+def test_reordered_legend_still_follows_the_zoom(win):
+    tab = _tab(win, "pm")
+    _zoom(tab.ax)
+    texts, _title = _texts(tab.ax)
+    means = tab._legend_means
+    assert texts == [means.label(i, W0, W1) for i in range(len(texts))]

@@ -120,6 +120,9 @@ class PMBandsTab(_PlotTab):
         labels = [f"P{dchar}{v:g}" for v in values]
         cmap = _BAND_COLORS
         present = [(i, lab) for i, lab in enumerate(labels) if lab in pm_data.columns]
+        # Legend entries in size order, smallest first, in both modes (the
+        # drawing order can differ; see below).
+        legend = []
 
         if self.cumulative.isChecked():
             # Stacked cumulative areas: 0→Pₓ₀, Pₓ₀→Pₓ₁, …  (top of stack = total).
@@ -131,47 +134,41 @@ class PMBandsTab(_PlotTab):
                 series = pm_data[label]
                 lower = 0 if prev is None else prev
                 color = cmap[i % len(cmap)]
-                ax.fill_between(
-                    x,
-                    lower,
-                    series,
-                    label=means.add(label, full[label], unit, ".2g"),
-                    color=color,
-                    alpha=0.85,
-                )
+                fill = ax.fill_between(x, lower, series, color=color, alpha=0.85)
                 ax.plot(x, series, color=color, lw=1.4, alpha=0.95)
+                legend.append((fill, means.add(label, full[label], unit, ".2g")))
                 prev = series
         else:
             # Differential bands, each drawn from zero so the concentration in
             # each size range is shown independently. Tallest band first (drawn
             # at the back); every band also gets a full-opacity outline so a
             # large-particle curve is never lost behind a dominant smaller one.
-            # The order is fixed by the full-range mean: zooming only changes
-            # the label text, never which curve is in front.
+            # The drawing order is fixed by the full-range mean: zooming only
+            # changes the label text, never which curve is in front. The
+            # smallest band is everything below the first cut-off, so it is
+            # simply named after it ("PM0.5", not "0–PM0.5").
             bands = []
             prev_label = None
             for i, label in present:
                 if prev_label is None:
                     band = full[label]
-                    rng = f"0–{label}"
+                    rng = label
                 else:
                     band = full[label] - full[prev_label]
                     rng = f"{prev_label}–{label}"
                 bands.append((i, rng, band))
                 prev_label = label
-            for i, rng, band in sorted(bands, key=lambda t: -means.mean(t[2])):
+            lines = {}
+            for i, _rng, band in sorted(bands, key=lambda t: -means.mean(t[2])):
                 shown = band.loc[mask]
                 color = cmap[i % len(cmap)]
                 ax.fill_between(x, 0, shown, color=color, alpha=0.30)
-                # Spell out "mean" (rather than "μ") so it isn't mistaken for the
-                # µ in µg/m³ already shown on the y-axis.
-                ax.plot(
-                    x,
-                    shown,
-                    color=color,
-                    lw=1.8,
-                    label=means.add(rng, band, unit, ".2g"),
-                )
+                (lines[i],) = ax.plot(x, shown, color=color, lw=1.8)
+            # Spell out "mean" (rather than "μ") so it isn't mistaken for the µ in
+            # µg/m³ already shown on the y-axis.
+            legend = [
+                (lines[i], means.add(rng, band, unit, ".2g")) for i, rng, band in bands
+            ]
 
         ax.set_ylabel(f"P{dchar}, {unit}")
         ax.set_xlabel("Time")
@@ -180,7 +177,9 @@ class PMBandsTab(_PlotTab):
         ax.xaxis.set_major_formatter(
             mdates.ConciseDateFormatter(mdates.AutoDateLocator())
         )
-        ax.legend(loc="upper right")
+        if legend:
+            handles, texts = zip(*legend)
+            ax.legend(handles, texts, loc="upper right")
         self._legend_means = means  # Matplotlib keeps the callback weakly
         means.attach()
 
