@@ -269,11 +269,11 @@ def _load_ops_aim(
     bin_mids = ((bin_edges[1:] + bin_edges[:-1]) / 2).round(1)  # nm
     # --- timestamp and columns ----------------------------------------------
     # The AIM export has "Date", "Start Time" -> build a single datetime column
-    df.rename(columns={"Sample #": "Datetime"}, inplace=True)
+    df = df.rename(columns={"Sample #": "Datetime"})
     df["Datetime"] = pd.to_datetime(
         df["Date"] + " " + df["Start Time"], format="%m/%d/%Y %H:%M:%S"  # type: ignore
     )
-    df.drop(columns=["Date", "Start Time"], inplace=True)
+    df = df.drop(columns=["Date", "Start Time"])
 
     # Distribution block (positions may vary in different exports; adjust if needed)
     dist_block = df.iloc[:, 15:31]
@@ -286,7 +286,7 @@ def _load_ops_aim(
     column_units: dict[str, str] = {}
     if extra_data:
         ops_extra = df.drop(columns=df.columns[13:])
-        ops_extra.set_index("Datetime", inplace=True)
+        ops_extra = ops_extra.set_index("Datetime")
         ops_extra, column_units = resolve_extra_columns(ops_extra)
 
     # --- metadata block ------------------------------------------------------
@@ -414,7 +414,7 @@ def _load_ops_direct(
 
     # Convert elapsed time to full timestamps
     df["Datetime"] = pd.to_timedelta(df["Elapsed Time [s]"], unit="s") + start_datetime
-    df.drop(columns=["Elapsed Time [s]"], inplace=True)
+    df = df.drop(columns=["Elapsed Time [s]"])
 
     # Determine sample length from metadata
     sample_interval = datetime.datetime.strptime(
@@ -441,7 +441,7 @@ def _load_ops_direct(
             extra["Bin 17"] = extra["Bin 17"] / (16.67 * (sample_length - deadtime))
         except KeyError:
             pass
-        extra.set_index("Datetime", inplace=True)
+        extra = extra.set_index("Datetime")
         # "Rel. Humidity" has no in-header unit; relative humidity is always %.
         extra, column_units = resolve_extra_columns(
             extra, curated={"Rel. Humidity": "%"}

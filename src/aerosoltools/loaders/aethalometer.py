@@ -128,11 +128,10 @@ def load_aethalometer_file(file: str, extra_data: bool = True) -> Aethalometer:
 
     # Normalize row index and the datetime column name
     df = df.reset_index(drop=True)
-    df.rename(
+    df = df.rename(
         columns={
             "Date / time local": "Datetime",
         },
-        inplace=True,
     )
 
     # Parse timestamps to pandas datetime
@@ -147,17 +146,16 @@ def load_aethalometer_file(file: str, extra_data: bool = True) -> Aethalometer:
     }
 
     # Remove non-measurement / header-like columns no longer needed
-    df.drop(columns=list(df.columns[:6]) + ["Optical config"], inplace=True)
+    df = df.drop(columns=list(df.columns[:6]) + ["Optical config"])
 
     # Choose core measurement channels depending on file structure
     if len(df.columns) >= 70:
         # Normalize verbose column names to concise labels
-        df.rename(
+        df = df.rename(
             columns={
                 "Biomass BCc  (ng/m^3)": "Biomass BCc",
                 "Fossil fuel BCc  (ng/m^3)": "Fossil fuel BCc",
             },
-            inplace=True,
         )
 
         core_cols = [
@@ -196,7 +194,7 @@ def load_aethalometer_file(file: str, extra_data: bool = True) -> Aethalometer:
     # Optionally store all remaining variables as extra_data
     if extra_data:
         extra_df = df.drop(columns=core_cols[1:])
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
         aeth._extra_data = extra_df
         aeth._meta["column_units"] = column_units

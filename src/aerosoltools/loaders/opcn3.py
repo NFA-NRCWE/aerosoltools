@@ -222,9 +222,9 @@ def _load_opcn3_file_old(
     enc, delim = sniff(file, encoding, delimiter)
 
     df = read_table(file, delimiter=delim, encoding=enc)
-    df.rename(columns={"date": "Datetime"}, inplace=True)
-    df.dropna(inplace=True)
-    df.reset_index(drop=True, inplace=True)
+    df = df.rename(columns={"date": "Datetime"})
+    df = df.dropna()
+    df = df.reset_index(drop=True)
 
     # Parse ISO-formatted timestamp strings (e.g., '2024-01-21T15:30:01.000Z')
     df["Datetime"] = pd.to_datetime(
@@ -242,21 +242,20 @@ def _load_opcn3_file_old(
     df["Period"] = df["Period"].astype(float) / 100  # seconds
     df["FlowRate"] = df["FlowRate"].astype(float) / 100  # ml/s
 
-    df.rename(
+    df = df.rename(
         columns={
             "Period": "Period (s)",
             "FlowRate": "FlowRate (ml/s)",
             "Temperature.C": "Temp (C)",
             "RH.p": "RH (%)",
         },
-        inplace=True,
     )
 
     # Optional: store extra data (units resolved from headers)
     column_units: dict[str, str] = {}
     if extra_data:
         extra_df = df.drop(columns=bin_cols)
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
     else:
         extra_df = pd.DataFrame([])
@@ -341,10 +340,10 @@ def _load_opcn3_file_new(
     enc, delim = sniff(file, encoding, delimiter)
 
     df = read_table(file, delimiter=delim, encoding=enc)
-    df.rename(columns={"Date": "Datetime"}, inplace=True)
-    df.drop(columns="OPC", inplace=True)
-    df.dropna(inplace=True)
-    df.reset_index(drop=True, inplace=True)
+    df = df.rename(columns={"Date": "Datetime"})
+    df = df.drop(columns="OPC")
+    df = df.dropna()
+    df = df.reset_index(drop=True)
 
     # Parse ISO-formatted timestamp strings (e.g., '2024-01-21T15:30:01.000Z')
     df["Datetime"] = pd.to_datetime(
@@ -391,7 +390,7 @@ def _load_opcn3_file_new(
     df["Period"] = df["Period"].astype(float) / 100  # seconds
     df["FlowRate"] = df["FlowRate"].astype(float) / 100  # ml/s
 
-    df.rename(
+    df = df.rename(
         columns={
             "Period": "Period (s)",
             "FlowRate": "FlowRate (ml/s)",
@@ -401,14 +400,13 @@ def _load_opcn3_file_new(
             "PM2.5": "PM2.5(ug/m3)",
             "PM10": "PM10(ug/m3)",
         },
-        inplace=True,
     )
 
     # Optional: store extra data (units resolved from headers)
     column_units: dict[str, str] = {}
     if extra_data:
         extra_df = df.drop(columns=bin_cols)
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
     else:
         extra_df = pd.DataFrame([])
@@ -497,9 +495,9 @@ def _load_opcn3_file_pm_old(
     enc, delim = sniff(file, encoding, delimiter)
 
     df = read_table(file, delimiter=delim, encoding=enc)
-    df.rename(columns={"date": "Datetime"}, inplace=True)
-    df.dropna(inplace=True)
-    df.reset_index(drop=True, inplace=True)
+    df = df.rename(columns={"date": "Datetime"})
+    df = df.dropna()
+    df = df.reset_index(drop=True)
 
     # Parse ISO-formatted timestamp strings (e.g., '2024-01-21T15:30:01.000Z')
     df["Datetime"] = pd.to_datetime(
@@ -513,7 +511,7 @@ def _load_opcn3_file_pm_old(
     df["Period"] = df["Period"].astype(float) / 100  # seconds
     df["FlowRate"] = df["FlowRate"].astype(float) / 100  # ml/s
 
-    df.rename(
+    df = df.rename(
         columns={
             "Period": "Period (s)",
             "FlowRate": "FlowRate (ml/s)",
@@ -523,14 +521,13 @@ def _load_opcn3_file_pm_old(
             "PM2.5(ug/m3)": "PM2.5",
             "PM10(ug/m3)": "PM10",
         },
-        inplace=True,
     )
 
     # Optional: store extra data (units resolved from headers)
     column_units: dict[str, str] = {}
     if extra_data:
         extra_df = df[["Datetime", "Temp (C)", "RH (%)", "Period (s)"]]
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
     else:
         extra_df = pd.DataFrame([])
@@ -619,10 +616,10 @@ def _load_opcn3_file_pm_new(
     enc, delim = sniff(file, encoding, delimiter)
 
     df = read_table(file, delimiter=delim, encoding=enc)
-    df.rename(columns={"Date": "Datetime"}, inplace=True)
-    df.drop(columns="OPC", inplace=True)
-    df.dropna(inplace=True)
-    df.reset_index(drop=True, inplace=True)
+    df = df.rename(columns={"Date": "Datetime"})
+    df = df.drop(columns="OPC")
+    df = df.dropna()
+    df = df.reset_index(drop=True)
 
     # Parse ISO-formatted timestamp strings (e.g., '2024-01-21T15:30:01.000Z')
     df["Datetime"] = pd.to_datetime(
@@ -636,21 +633,20 @@ def _load_opcn3_file_pm_new(
     df["Period"] = df["Period"].astype(float) / 100  # seconds
     df["FlowRate"] = df["FlowRate"].astype(float) / 100  # ml/s
 
-    df.rename(
+    df = df.rename(
         columns={
             "Period": "Period (s)",
             "FlowRate": "FlowRate (ml/s)",
             "Temp": "Temp (C)",
             "RH": "RH (%)",
         },
-        inplace=True,
     )
 
     # Optional: store extra data (units resolved from headers)
     column_units: dict[str, str] = {}
     if extra_data:
         extra_df = df[["Datetime", "Temp (C)", "RH (%)", "Period (s)"]]
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
     else:
         extra_df = pd.DataFrame([])

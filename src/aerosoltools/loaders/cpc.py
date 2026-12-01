@@ -226,7 +226,7 @@ def _load_cpc_full(
 
     if extra_data:
         extra_df = df.drop(columns=["Start Date", "Start Time", "Total_conc"])
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
         CPC._extra_data = extra_df
         CPC._meta["column_units"] = column_units

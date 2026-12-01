@@ -590,7 +590,7 @@ def recalculate_ELPI_density(elpi, new_density: float) -> bool:
     # Relabel the size-bin columns with the new diameters; update the metadata.
     rename = {o: n for o, n in zip(old_headers, new_headers) if o in elpi._data.columns}
     if rename:
-        elpi._data.rename(columns=rename, inplace=True)
+        elpi._data = elpi._data.rename(columns=rename)
     meta["bin_mids"] = bin_mids_new
     meta["bin_edges"] = bin_edges_new
     meta["density"] = rho_new
@@ -789,7 +789,7 @@ def _build_ELPI_aerosol2d(
             elpi._meta["bin_edges"] = physical
 
     if extra_data:
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         # ELPI diagnostic headers carry no in-header units, and its several
         # Temperature*/Pressure channels are internal sensors (deliberately not
         # curated as ambient); keep them all, resolving any that do embed a unit.

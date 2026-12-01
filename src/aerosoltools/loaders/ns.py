@@ -141,14 +141,14 @@ def load_ns_file(file: str, extra_data: bool = True) -> Aerosol2D:
     )
 
     # Drop columns that are not part of the size distribution or time
-    ns_df.drop(columns=["File Index", "Sample #", "Total Conc"], inplace=True)
+    ns_df = ns_df.drop(columns=["File Index", "Sample #", "Total Conc"])
 
     # Extract bin mid diameters from header and compute bin edges (nm)
     bin_mids = np.array(ns_df.columns[1:14], dtype=float)
     bin_edges = np.append(10.0, np.append(np.sqrt(bin_mids[1:] * bin_mids[:-1]), 420.0))
 
     # Parse datetime column and rename to "Datetime"
-    ns_df.rename(columns={"Date Time": "Datetime"}, inplace=True)
+    ns_df = ns_df.rename(columns={"Date Time": "Datetime"})
     ns_df["Datetime"] = pd.to_datetime(ns_df["Datetime"], format="%Y/%m/%d %H:%M:%S")
 
     # Select size-distribution columns as numeric data
@@ -158,7 +158,7 @@ def load_ns_file(file: str, extra_data: bool = True) -> Aerosol2D:
     column_units: dict[str, str] = {}
     if extra_data:
         ns_extra = ns_df.drop(columns=bin_mids.astype(str))
-        ns_extra.set_index("Datetime", inplace=True)
+        ns_extra = ns_extra.set_index("Datetime")
         ns_extra, column_units = resolve_extra_columns(ns_extra)
     else:
         ns_extra = pd.DataFrame([])

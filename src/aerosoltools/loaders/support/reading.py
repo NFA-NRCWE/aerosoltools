@@ -47,9 +47,39 @@ def read_table(
     supplied, then forwards ``read_csv_kwargs`` (``header``, ``usecols``,
     ``skipfooter``, ``engine``, ``nrows``, …) unchanged to
     :func:`pandas.read_csv`.
+
+    Text cells are cut at their first NUL byte, and a cell left empty becomes
+    a missing value — the behaviour of pandas < 3.1, whose parser stopped a
+    field at NUL. Loggers leave NUL padding when a record is cut short on an
+    SD card (e.g. OPC-N3 restarts), and ``dropna()`` then removes that row.
     """
     encoding, delimiter = sniff(file, encoding, delimiter)
-    return pd.read_csv(file, encoding=encoding, delimiter=delimiter, **read_csv_kwargs)
+    df = pd.read_csv(file, encoding=encoding, delimiter=delimiter, **read_csv_kwargs)
+    return _truncate_at_nul(df)
+
+
+def _truncate_at_nul(df: pd.DataFrame) -> pd.DataFrame:
+    """Cut text cells at their first NUL byte; cells left empty become NA.
+
+    Args:
+        df (pandas.DataFrame): Table as read by :func:`pandas.read_csv`.
+
+    Returns:
+        pandas.DataFrame: ``df`` with the affected cells replaced (modified in
+        place and returned, since it is a freshly read table).
+    """
+    for col in df.columns:
+        s = df[col]
+        if s.dtype.kind in "biufcmM":  # numeric / datetime: no text cells
+            continue
+        text = s.astype("string")
+        has_nul = text.str.contains("\x00", regex=False).fillna(False)
+        if not has_nul.any():
+            continue
+        cut = text[has_nul].str.split("\x00", n=1).str[0]
+        df[col] = s.astype(object)
+        df.loc[has_nul, col] = cut.where(cut.ne(""), None).astype(object)
+    return df
 
 
 def read_cells(

@@ -195,7 +195,7 @@ def load_partector_file(
 
     # Read main data
     df = pd.read_csv(file, delimiter=delimiter, header=10)
-    df.rename(columns={"time": "Datetime", "flow": "Flow"}, inplace=True)
+    df = df.rename(columns={"time": "Datetime", "flow": "Flow"})
 
     # Read header metadata
     meta_lines = np.genfromtxt(file, delimiter=delimiter, max_rows=10, dtype="str")

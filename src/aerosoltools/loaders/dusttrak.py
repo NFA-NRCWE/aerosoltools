@@ -102,7 +102,7 @@ def load_dusttrak_file(file: str, extra_data: bool = True) -> DustTrak:
 
     # Read main data block
     df = read_table(file, encoding=encoding, delimiter=delimiter, header=35)
-    df.rename(
+    df = df.rename(
         columns={
             "Elapsed Time [s]": "Datetime",
             "PM1 [mg/m3]": "PM1",
@@ -111,7 +111,6 @@ def load_dusttrak_file(file: str, extra_data: bool = True) -> DustTrak:
             "PM10 [mg/m3]": "PM10",
             "TOTAL [mg/m3]": "Total",
         },
-        inplace=True,
     )
 
     # Read header metadata (instrument info and start date/time)

@@ -192,7 +192,7 @@ def _load_grimm_soft(file: str, encoding: str, delimiter: str) -> Aerosol2D:
     """
     # Read main data table
     df = read_table(file, delimiter=delimiter, encoding=encoding, header=13)
-    df.rename(columns={df.columns[0]: "Datetime"}, inplace=True)
+    df = df.rename(columns={df.columns[0]: "Datetime"})
     df = df.dropna().reset_index(drop=True)
 
     # Parse timestamps from combined date/time string
@@ -285,7 +285,7 @@ def _load_grimm_inst(file: str, encoding: str, delimiter: str) -> Aerosol2D:
     """
     # Read main table with header near top of file
     df = read_table(file, delimiter=delimiter, encoding=encoding, header=1)
-    df.rename(columns={df.columns[0]: "Datetime"}, inplace=True)
+    df = df.rename(columns={df.columns[0]: "Datetime"})
     df = df.dropna().reset_index(drop=True)
 
     # Parse timestamps; if time is missing, append a default midnight time

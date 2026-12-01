@@ -243,19 +243,17 @@ def load_discmini_file(file: str, extra_data: bool = True) -> DiSCmini:
         c for c in df.columns if str(c).startswith("Unnamed") or df[c].isna().all()
     ]
     if phantom:
-        df.drop(columns=phantom, inplace=True)
+        df = df.drop(columns=phantom)
 
     # Normalize expected column names
     # Some files use "TimeStamp" (with a separate "Time" column); others use "Time"
     if "TimeStamp" in df.columns:
         # keep "TimeStamp" as datetime-like text; "Time" is redundant in these exports
         if "Time" in df.columns:
-            df.drop(columns=["Time"], inplace=True)
-        df.rename(
-            columns={"TimeStamp": "Datetime", "Number": "Total_conc"}, inplace=True
-        )
+            df = df.drop(columns=["Time"])
+        df = df.rename(columns={"TimeStamp": "Datetime", "Number": "Total_conc"})
     else:
-        df.rename(columns={"Time": "Datetime", "Number": "Total_conc"}, inplace=True)
+        df = df.rename(columns={"Time": "Datetime", "Number": "Total_conc"})
 
     # Parse datetime with two known formats; if both fail, attempt reconstruction from header
     dt_parsed = pd.to_datetime(
@@ -329,7 +327,7 @@ def load_discmini_file(file: str, extra_data: bool = True) -> DiSCmini:
         # Try common alternates if present
         for guess, canonical in [("AvgSize", "Size"), ("LungDepSurfArea", "LDSA")]:
             if guess in df.columns and canonical not in df.columns:
-                df.rename(columns={guess: canonical}, inplace=True)
+                df = df.rename(columns={guess: canonical})
 
     for col in ["Total_conc", "Size", "LDSA"]:
         if col in df.columns:

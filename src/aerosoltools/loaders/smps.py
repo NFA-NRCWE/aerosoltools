@@ -246,11 +246,11 @@ def load_smps_file(file: str, extra_data: bool = True) -> Aerosol2D:
     meta = _load_SMPS_metadata(file, delimiter, encoding)
 
     # Parse datetime
-    df.rename(columns={"Sample #": "Datetime"}, inplace=True)
+    df = df.rename(columns={"Sample #": "Datetime"})
     df["Datetime"] = pd.to_datetime(
         df["Date"] + " " + df["Start Time"], format="%d/%m/%Y %H:%M:%S"  # type: ignore
     )
-    df.drop(columns=["Date", "Start Time"], inplace=True)
+    df = df.drop(columns=["Date", "Start Time"])
 
     # Bin columns and conversion
     bin_cols = df.columns[7:103]  # columns 9–105 (Python 0-based)
@@ -307,7 +307,7 @@ def load_smps_file(file: str, extra_data: bool = True) -> Aerosol2D:
 
     if extra_data:
         extra_df = df.drop(columns=bin_cols)
-        extra_df.set_index("Datetime", inplace=True)
+        extra_df = extra_df.set_index("Datetime")
         extra_df, column_units = resolve_extra_columns(extra_df)
         smps._extra_data = extra_df
         smps._meta["column_units"] = column_units

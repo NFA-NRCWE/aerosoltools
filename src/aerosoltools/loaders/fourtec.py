@@ -117,21 +117,20 @@ def load_fourtec_file(file: str) -> Environmental1D:
             skiprows=8,
             usecols=[0, 1, 2, 4],
         )
-        df.rename(
+        df = df.rename(
             columns={
                 "Date": "Date",
                 "Time": "Time",
                 "Internal Digital Temperature": "Temperature",
                 "Internal RH": "RH",
             },
-            inplace=True,
         )
 
         # Combine date and time into a single datetime column
         df["Datetime"] = pd.to_datetime(
             df["Date"] + " " + df["Time"], format="%d-%m-%Y %H:%M:%S", errors="raise"  # type: ignore
         )
-        df.drop(columns=["Date", "Time"], inplace=True)
+        df = df.drop(columns=["Date", "Time"])
 
         # Extract serial number from header
         SN = str(
@@ -148,14 +147,13 @@ def load_fourtec_file(file: str) -> Environmental1D:
     else:
         # Read main data block from Excel
         df = pd.read_excel(file, skiprows=8, usecols=[0, 1, 2, 4])
-        df.rename(
+        df = df.rename(
             columns={
                 "Date": "Date",
                 "Time": "Time",
                 "Internal Digital Temperature": "Temperature",
                 "Internal RH": "RH",
             },
-            inplace=True,
         )
 
         # Combine date and time into a single datetime column
@@ -163,7 +161,7 @@ def load_fourtec_file(file: str) -> Environmental1D:
             datetime.datetime.combine(date.date(), time)
             for date, time in zip(df["Date"], df["Time"])
         ]
-        df.drop(columns=["Date", "Time"], inplace=True)
+        df = df.drop(columns=["Date", "Time"])
 
         # Extract serial number from the second row (header area)
         SN = str(pd.read_excel(file, skiprows=0, nrows=1, usecols=[2]).iloc[0, 0])

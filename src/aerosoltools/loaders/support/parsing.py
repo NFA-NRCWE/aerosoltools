@@ -369,10 +369,10 @@ def _duplicate_remover(combined_data: pd.DataFrame) -> pd.DataFrame:
     """
     # Expose index as a column, de-duplicate, then restore as index
     combined_data = combined_data.reset_index(names=["Datetime"])
-    combined_data.drop_duplicates(
-        subset="Datetime", keep="first", inplace=True, ignore_index=True
+    combined_data = combined_data.drop_duplicates(
+        subset="Datetime", keep="first", ignore_index=True
     )
-    combined_data.set_index("Datetime", inplace=True)
+    combined_data = combined_data.set_index("Datetime")
     return combined_data.sort_index()
 
 

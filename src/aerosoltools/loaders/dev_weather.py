@@ -289,12 +289,11 @@ def load_parameter(file: str, parameter) -> Environmental1D:
         encoding=encoding,
         usecols=[0, 2],
     )
-    df.rename(
+    df = df.rename(
         columns={
             "Timestamp": "Datetime",
             df.columns[1]: parameter,
         },
-        inplace=True,
     )
 
     # Combine date and time into a single datetime column

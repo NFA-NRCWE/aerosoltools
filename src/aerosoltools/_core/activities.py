@@ -230,7 +230,11 @@ class ActivityMixin:
         if new_name in self._activities:
             raise ValueError(f"An activity named {new_name!r} already exists.")
 
-        self._data.rename(columns={old_name: new_name}, inplace=True)
+        # Relabel on the existing frame (rename(inplace=True) is deprecated in
+        # pandas 3.1) so anything holding self._data sees the new name.
+        self._data.columns = [
+            new_name if c == old_name else c for c in self._data.columns
+        ]
         self._activities[self._activities.index(old_name)] = new_name
         self._activity_periods[new_name] = self._activity_periods.pop(old_name)
 
@@ -264,7 +268,8 @@ class ActivityMixin:
         if name not in self._activities:
             raise ValueError(f"No activity named {name!r} to delete.")
 
-        self._data.drop(columns=[name], inplace=True, errors="ignore")
+        if name in self._data.columns:  # in place on the existing frame
+            del self._data[name]
         self._activities.remove(name)
         self._activity_periods.pop(name, None)
 

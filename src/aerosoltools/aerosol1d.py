@@ -93,7 +93,9 @@ class Aerosol1D(TimeOpsMixin, ActivityMixin, SummaryMixin, Plot1DMixin, DecayFit
         if not isinstance(dataframe.index, pd.DatetimeIndex):
             timestamp_col = dataframe.columns[0]
             dataframe.loc[:, timestamp_col] = pd.to_datetime(dataframe[timestamp_col])
-            dataframe.set_index(timestamp_col, inplace=True)
+            # pop + index assignment (not set_index(inplace=True), deprecated
+            # in pandas 3.1) keep the caller's frame modified exactly as before.
+            dataframe.index = pd.Index(dataframe.pop(timestamp_col), name=timestamp_col)
 
         # Ensure there is a meaningful column name
         if dataframe.columns[0] is None or dataframe.columns[0] == 0:

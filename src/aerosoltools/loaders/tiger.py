@@ -101,9 +101,7 @@ def load_tiger_file(file: str, year=2026) -> Gas1D:
     # Gas1D's contract is a single column named "Concentration"; the species
     # itself is carried in ``dtype`` (set to "TVOC" below), the same way the
     # Ranger loader handles its interchangeable heads.
-    df.rename(
-        columns={"Date": "Datetime", df.columns[2]: "Concentration"}, inplace=True
-    )
+    df = df.rename(columns={"Date": "Datetime", df.columns[2]: "Concentration"})
 
     # # Read header metadata
     meta_lines = dict(np.genfromtxt(file, delimiter=delim, max_rows=8, dtype="str"))
