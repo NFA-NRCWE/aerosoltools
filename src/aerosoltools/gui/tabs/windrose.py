@@ -16,7 +16,9 @@ import traceback
 
 import pandas as pd
 
+from ..._core.metrics import BASIS_QUANTITY, QUANTITY_BASIS
 from ...intercomparison import wind_rose, wind_rose_inv
+from ..logic import helpers
 from ..qt import QtWidgets
 from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
@@ -52,7 +54,14 @@ def native_step(obj) -> str:
 
 
 def colour_parameters(obj) -> list:
-    """Numeric channels a rose can be coloured by (size bins left out)."""
+    """Numeric channels a rose can be coloured by (size bins left out).
+
+    A size-resolved dataset offers its total concentration on every
+    distribution basis instead of the bare ``Total_conc``: "Number
+    concentration" (dN), "Mass concentration" (dM), "Surface area
+    concentration" (dS) and "Volume concentration" (dV), as the Overlay tab
+    names them. See :func:`resolve_parameter`.
+    """
     cols = list(obj.data.select_dtypes(exclude="bool").columns)
     extra = getattr(obj, "extra_data", None)
     if extra is not None and not extra.empty:
@@ -66,8 +75,27 @@ def colour_parameters(obj) -> list:
             out.append(c)
     if "Total_conc" in out:
         out.remove("Total_conc")
+        if helpers.is_2d(obj):
+            return list(BASIS_QUANTITY.values()) + out
         out.insert(0, "Total_conc")
     return out
+
+
+def resolve_parameter(project, ds, parameter: str):
+    """The object and column a rose reads for ``parameter`` of ``ds``.
+
+    A basis quantity ("Mass concentration", …) is the ``Total_conc`` of the
+    dataset converted to that basis (from the project's shared conversion
+    cache, read-only); anything else is read from the dataset as loaded.
+
+    Returns:
+        tuple: ``(object, column name)``.
+    """
+    basis = QUANTITY_BASIS.get(parameter)
+    if basis is None:
+        return ds.obj, parameter
+    view, _unit = project.derived.converted(ds, basis)
+    return view, "Total_conc"
 
 
 class WindRoseTab(_PlotTab):
@@ -233,10 +261,12 @@ class WindRoseTab(_PlotTab):
         self.param_combo.clear()
         self.param_combo.addItems(params)
         idx = self.param_combo.findText(prev)
-        if idx < 0:
-            idx = (
-                self.param_combo.findText("PM2.5") if "Total_conc" not in params else 0
-            )
+        if (
+            idx < 0
+            and params
+            and params[0] not in ("Total_conc", "Number concentration")
+        ):
+            idx = self.param_combo.findText("PM2.5")
         self.param_combo.setCurrentIndex(max(idx, 0))
         self.param_combo.blockSignals(False)
 
@@ -295,8 +325,9 @@ class WindRoseTab(_PlotTab):
         if data is None or not parameter:
             raise ValueError("Pick a dataset and a parameter to colour the rose by.")
         inverse = _MODES[self.mode.currentIndex()][1]
+        data_obj, column = resolve_parameter(self.main.project, data, parameter)
         kwargs = dict(
-            parameter=parameter,
+            parameter=column,
             wind_resolution=(int(self.sectors.currentText()), self.rings.value()),
             rebin_freq=self.step.currentText(),
             activity=self.activity.currentText() or "All data",
@@ -308,7 +339,7 @@ class WindRoseTab(_PlotTab):
             if inverse:
                 wind_rose_inv(
                     wind.obj,
-                    data.obj,
+                    data_obj,
                     dist_log=self.log_r.isChecked(),
                     travel_time=self.travel.value(),
                     distance=self.max_dist.value() or None,
@@ -318,7 +349,7 @@ class WindRoseTab(_PlotTab):
             else:
                 wind_rose(
                     wind.obj,
-                    data.obj,
+                    data_obj,
                     speed_log=self.log_r.isChecked(),
                     ax_in=ax,
                     **kwargs,

@@ -66,7 +66,9 @@ def win(app):
     from aerosoltools.gui.app.main_window import MainWindow
 
     win = MainWindow()
-    win.load_files([str(OPS_FILE), str(DEVLABS / "timeseries_line_chart_carbon_monoxide(0).csv")])
+    win.load_files(
+        [str(OPS_FILE), str(DEVLABS / "timeseries_line_chart_carbon_monoxide(0).csv")]
+    )
     return win
 
 
@@ -111,7 +113,7 @@ def test_rose_defaults_to_the_particle_data_and_station_step(win):
     tab = _rose_tab(win)
     assert tab.wind_combo.currentText() == "DevLabs DG-0001A"
     assert tab.data_combo.currentText() == OPS_FILE.stem
-    assert tab.param_combo.currentText() == "Total_conc"
+    assert tab.param_combo.currentText() == "Number concentration"
     assert tab.activity.currentText() == "All data"
     assert tab.step.currentText() == "5min"
     ax = _rose_axes(tab)
@@ -175,3 +177,36 @@ def test_wind_rose_opens_in_the_save_preview(win):
     assert dlg.save_btn.isEnabled()
     assert axes_kind(_rose_axes(tab)) == "polar"
     assert not dlg.xlim.isEnabled()  # no x/y ranges on a polar rose
+
+
+def test_size_resolved_data_offers_every_basis(win):
+    tab = _rose_tab(win)
+    params = [tab.param_combo.itemText(i) for i in range(tab.param_combo.count())]
+    assert params[:4] == [
+        "Number concentration",
+        "Mass concentration",
+        "Surface area concentration",
+        "Volume concentration",
+    ]
+    assert "Total_conc" not in params
+
+    def cbar_label():
+        rose = _rose_axes(tab)
+        return next(a.get_ylabel() for a in tab.figure.axes if a is not rose)
+
+    number = cbar_label()
+    tab.param_combo.setCurrentText("Mass concentration")
+    mass = cbar_label()
+    assert number.startswith("dN") and mass.startswith("dM"), (number, mass)
+    assert "µg/m³" in mass
+    ops = next(d for d in win.project.datasets if d.instrument_key == "OPS")
+    assert ops.obj.dtype == "dN"  # the dataset itself is not converted
+
+
+def test_weather_channels_are_offered_as_they_are(win):
+    tab = _rose_tab(win)
+    tab.data_combo.setCurrentIndex(tab.data_combo.findText("DevLabs DG-0001A"))
+    params = [tab.param_combo.itemText(i) for i in range(tab.param_combo.count())]
+    assert "Mass concentration" not in params
+    assert {"PM2.5", "Temperature", "W_speed"} <= set(params)
+    assert "W_direction" not in params
