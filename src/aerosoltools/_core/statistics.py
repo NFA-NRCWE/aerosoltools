@@ -412,6 +412,7 @@ class SummaryMixin(_Host):
         twa_window: str = "8h",
         peak_ratio: float = 2.5,
         filename: Optional[str] = None,
+        sheet_name: Optional[str] = None,
         activities: Optional[Sequence[str]] = None,
     ) -> pd.DataFrame:
         """Summarize exposure metrics for one 1D metric across activities.
@@ -839,6 +840,10 @@ class SummaryMixin(_Host):
         if filename and not result.empty:
             fname = str(filename)
             lower = fname.lower()
+            if sheet_name:
+                shname = str(sheet_name)
+            else:
+                shname = f"{self.instrument} summary"
             if lower.endswith(".csv"):
                 if os.path.exists(fname):
                     result.to_csv(fname, mode="a", header=False, index=False)
@@ -846,15 +851,22 @@ class SummaryMixin(_Host):
                     result.to_csv(fname, mode="w", header=True, index=False)
             elif lower.endswith((".xlsx", ".xls")):
                 if os.path.exists(fname):
-                    existing = pd.read_excel(fname)
-                    combined = pd.concat([existing, result], ignore_index=True)
+                    with pd.ExcelWriter(
+                        filename,
+                        engine="openpyxl",
+                        mode="a",
+                        if_sheet_exists="replace",  # requires pandas ≥ 1.4
+                    ) as writer:
+                        result.to_excel(writer, sheet_name=shname, index=False)
                 else:
-                    combined = result
-                combined.to_excel(fname, index=False)
+                    result.to_excel(fname, sheet_name=shname, index=False)
             else:
                 raise ValueError(
                     f"Unsupported file extension for '{filename}'. Use .csv or .xlsx."
                 )
+
+            print(f"\nActivity summary appended to: {filename}")
+
 
         # --- pretty terminal print (transposed) --------------------------------
         if not result.empty:
