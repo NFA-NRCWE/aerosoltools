@@ -1,5 +1,6 @@
 """Lognormal multi-mode fitting of particle size distributions."""
 
+import warnings
 from typing import NamedTuple
 
 import numpy as np
@@ -392,8 +393,21 @@ class FitMixin:
         error_lim: float | int = 5,
         nan_lim: int = 9,
         inplace: bool = True,
+        min_decades: float = 2.0,
     ):
         """Fill empty size bins, row by row, from lognormal fits of each spectrum.
+
+        Warning:
+            Use with caution. The filled values are model estimates, not
+            measurements, and are only as good as the fits behind them: check
+            the result (e.g. against ``extra_data["Old_total"]``) before using
+            it. The fits need the size distribution's modes to lie inside the
+            measured range, which takes a wide one, such as NanoScan combined
+            with OPS (:func:`aerosoltools.combine_size_ranges`). On a narrow
+            range like a NanoScan alone, whose distribution often still rises
+            at its top bin, the fits are poorly constrained unless the data are
+            very well behaved. The size range is therefore checked first (see
+            ``min_decades``), and a :class:`UserWarning` is issued on every run.
 
         Made with NanoScan + OPS data in mind: the NanoScan can report empty
         bins depending on particle type and abundance, and the bin just below
@@ -429,6 +443,10 @@ class FitMixin:
                 fitted.
             inplace (bool): Modify this object and return it (True), or work
                 on and return a copy (False).
+            min_decades (float): Smallest size range accepted, in orders of
+                magnitude of the bin edges (``log10(max / min)``). Default 2,
+                e.g. 10 nm to 1 µm; a NanoScan alone spans about 1.6. Lower it
+                only for data known to be well behaved.
 
         Returns:
             Aerosol2D: The data with the empty bins filled where a good
@@ -436,9 +454,28 @@ class FitMixin:
             and ``"Old_total"``.
 
         Raises:
-            ValueError: If the whole-record fit with ``def_fit`` fails, or a
-                fit gives negative bin values.
+            ValueError: If the size range spans fewer than ``min_decades``
+                orders of magnitude, the whole-record fit with ``def_fit``
+                fails, or a fit gives negative bin values.
         """
+        edges = np.asarray(self.bin_edges, dtype=float)
+        edges = edges[np.isfinite(edges) & (edges > 0)]
+        decades = float(np.log10(edges.max() / edges.min())) if edges.size else 0.0
+        if decades < min_decades:
+            raise ValueError(
+                f"The size range spans {decades:.1f} orders of magnitude "
+                f"({edges.min():g}-{edges.max():g} nm); dataset_psd_fitting needs "
+                f"at least {min_decades:g} for the modes to be constrained. "
+                "Combine with a wider-range instrument first (e.g. NanoScan + "
+                "OPS via combine_size_ranges), or lower min_decades for data "
+                "known to be well behaved."
+            )
+        warnings.warn(
+            "dataset_psd_fitting fills empty bins with model estimates; check "
+            "the result before relying on it (see the method's docstring).",
+            UserWarning,
+            stacklevel=2,
+        )
         if def_fit is None:
             def_fit = {
                 "mu": [50, 150, 1500],

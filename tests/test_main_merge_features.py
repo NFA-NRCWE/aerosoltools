@@ -97,10 +97,11 @@ def test_dataset_psd_fitting_marks_filled_bins_and_keeps_the_old_total():
     zeros = int((ns.data[ns._sizebin_headers] == 0).sum().sum())
     assert zeros > 0  # the sample has empty bins to fill
     # The NanoScan sample alone peaks at its top bin (~365 nm), so the default
-    # three-mode guess (made for NS+OPS) does not fit; one broad mode does.
+    # three-mode guess (made for NS+OPS) does not fit; one broad mode does. Its
+    # range is below the 2-decade minimum, so the check is lowered on purpose.
     guess = {"mu": [1000], "sigma": [2.5], "factor": [5e10]}
-    with contextlib.redirect_stdout(io.StringIO()):
-        out = ns.dataset_psd_fitting(def_fit=guess, inplace=False)
+    with pytest.warns(UserWarning, match="model estimates"):
+        out = ns.dataset_psd_fitting(def_fit=guess, inplace=False, min_decades=1)
     assert out is not ns
     assert {"PSD fit", "Old_total"} <= set(out.extra_data.columns)
     assert "PSD fit" not in ns.extra_data.columns  # the original is untouched
@@ -121,10 +122,18 @@ def test_dataset_psd_fitting_marks_filled_bins_and_keeps_the_old_total():
     )
 
 
+def test_dataset_psd_fitting_refuses_a_narrow_size_range():
+    ns = _load("Sample_NS.csv", instrument="NanoScan (NS)")
+    with pytest.raises(ValueError, match="orders of magnitude"):
+        ns.dataset_psd_fitting(inplace=False)
+    assert "PSD fit" not in ns.extra_data.columns  # refused before any change
+
+
+@pytest.mark.filterwarnings("ignore:dataset_psd_fitting fills:UserWarning")
 def test_dataset_psd_fitting_explains_an_unsuitable_guess():
     ns = _load("Sample_NS.csv", instrument="NanoScan (NS)")
     with pytest.raises(ValueError, match="not suitable"):
-        ns.dataset_psd_fitting(inplace=False)
+        ns.dataset_psd_fitting(inplace=False, min_decades=1)
 
 
 def test_wind_rose_inv_places_the_source_upwind():
