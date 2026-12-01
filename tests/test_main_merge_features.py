@@ -125,3 +125,33 @@ def test_dataset_psd_fitting_explains_an_unsuitable_guess():
     ns = _load("Sample_NS.csv", instrument="NanoScan (NS)")
     with pytest.raises(ValueError, match="not suitable"):
         ns.dataset_psd_fitting(inplace=False)
+
+
+def test_wind_rose_inv_places_the_source_upwind():
+    """Wind from the east carrying the high values puts the hot wedge east."""
+    part = _load("Sample_Partector.txt")
+    t = part.time
+    n = len(t)
+    east = np.arange(n) < n // 2  # one half from the east, then from the west
+    weather = at.Environmental1D(
+        pd.DataFrame(
+            {
+                "Temperature": 20.0,
+                "W_direction": np.where(east, 90.0, 270.0),
+                "W_speed": 3.0,
+            },
+            index=t,
+        )
+    )
+    weather._meta["unit"] = {"Temperature": "°C", "W_direction": "°", "W_speed": "m/s"}
+    part._data["LDSA"] = np.where(east, 100.0, 1.0)
+    fig, ax = at.wind_rose_inv(weather, part, parameter="LDSA", min_observations=1)
+    try:
+        mesh = next(c for c in ax.collections if hasattr(c, "get_array"))
+        values = np.ma.masked_invalid(mesh.get_array()).reshape(-1, 8)
+        sector_means = values.mean(axis=0)  # sectors N, NE, E, SE, S, SW, W, NW
+        # (The minute where the wind turns mixes the two, hence the margins.)
+        assert sector_means[2] > 50  # east: where the high values came from
+        assert sector_means[6] < 10  # west
+    finally:
+        plt.close(fig)

@@ -1224,7 +1224,10 @@ def wind_rose_inv(
     dir_width = 360.0 / n_dir_bins
     dir_shift = dir_width / 2
 
-    wd = (df["w_dir"] + 180) % 360
+    # Meteorological wind direction is where the wind comes FROM, which is
+    # where (upwind) the source of what reached the station lies, so the
+    # direction is used as is.
+    wd = df["w_dir"] % 360
     wd_shifted = (wd + dir_shift) % 360
     dir_edges = np.linspace(0, 360, n_dir_bins + 1)
 
