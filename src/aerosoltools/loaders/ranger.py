@@ -7,8 +7,9 @@ from typing import List, Union
 
 import pandas as pd
 
-from ..aerosol1d import Aerosol1D
+# from ..aerosol1d import Aerosol1D
 from ..gas1d import Gas1D
+from ..ranger import Ranger
 from .support.reading import sniff
 
 ###############################################################################
@@ -31,7 +32,7 @@ _GAS_NAMES = {
     "HF": "HF",
 }
 
-RangerObject = Union[Gas1D, Aerosol1D]
+RangerObject = Union[Gas1D, Ranger]
 
 
 def _is_meta_col(name: str) -> bool:
@@ -149,7 +150,7 @@ def _build_object(
     serial: str,
     extra_data: bool,
 ) -> RangerObject:
-    """Turn a per-component frame into a Gas1D (gas) or Aerosol1D (PM)."""
+    """Turn a per-component frame into a Gas1D (gas) or Ranger (PM)."""
     time_col = "Local time" if "Local time" in frame.columns else frame.columns[0]
     datetimes = pd.to_datetime(frame[time_col], errors="coerce")
 
@@ -175,7 +176,7 @@ def _build_object(
         for src, name in zip(measure_cols, names):
             out[name] = pd.to_numeric(frame[src], errors="coerce")
 
-        obj = Aerosol1D(out.dropna(subset=["Datetime"]).copy())
+        obj = Ranger(out.dropna(subset=["Datetime"]).copy())#Aerosol1D(out.dropna(subset=["Datetime"]).copy())
         obj._meta["unit"] = {n: u for n, u in zip(names, units)}
         obj._meta["dtype"] = {n: "dM" for n in names}
         display = "PM"
