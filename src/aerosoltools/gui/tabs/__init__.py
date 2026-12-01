@@ -21,8 +21,10 @@ from .psd_single import SinglePSDTab
 from .raw import RawDataTab
 from .summary import SummaryTab
 from .timeseries import ActivityEditorDialog, TimeSeriesTab
+from .windrose import WindRoseTab
 
 __all__ = [
+    "WindRoseTab",
     "AeroOpticalTab",
     "ComparisonPSDTab",
     "CorrelationTab",

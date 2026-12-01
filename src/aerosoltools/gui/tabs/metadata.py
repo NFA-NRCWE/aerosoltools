@@ -180,6 +180,30 @@ class MetadataTab(QtWidgets.QWidget):
         frow.addStretch(1)
         layout.addWidget(self.diff_row)
 
+        # -- compass correction (weather data with a wind direction) ---------
+        self.compass_row = QtWidgets.QWidget()
+        cprow = QtWidgets.QHBoxLayout(self.compass_row)
+        cprow.setContentsMargins(0, 0, 0, 0)
+        cprow.addWidget(QtWidgets.QLabel("Compass correction (°):"))
+        self.compass_spin = QtWidgets.QDoubleSpinBox()
+        self.compass_spin.setRange(-180.0, 180.0)
+        self.compass_spin.setDecimals(1)
+        self.compass_spin.setSingleStep(1.0)
+        self.compass_spin.setToolTip(
+            "Degrees added to every wind direction, positive clockwise, for a "
+            "station not aligned to true north. If its north mark points 10° "
+            "east of true north (a wind from north reads 350°), enter +10. "
+            "Replaces any earlier correction; 0 restores the measured values."
+        )
+        cprow.addWidget(self.compass_spin)
+        self.compass_btn = QtWidgets.QPushButton("Apply")
+        self.compass_btn.clicked.connect(self._apply_compass)
+        cprow.addWidget(self.compass_btn)
+        self.compass_state = QtWidgets.QLabel("")
+        cprow.addWidget(self.compass_state)
+        cprow.addStretch(1)
+        layout.addWidget(self.compass_row)
+
         # -- tables: general metadata (+ calibration) + per-bin sizes ---------
         tables = QtWidgets.QHBoxLayout()
 
@@ -399,6 +423,37 @@ class MetadataTab(QtWidgets.QWidget):
         self._touch_active()
         self.main.refresh_all(reset_view=False)
 
+    def _apply_compass(self) -> None:
+        """Set the active weather dataset's compass correction."""
+        obj = self.obj
+        if obj is None or not hasattr(obj, "set_compass_correction"):
+            return
+        try:
+            obj.set_compass_correction(round(float(self.compass_spin.value()), 1))
+        except Exception:
+            QtWidgets.QMessageBox.warning(
+                self, "Compass correction failed", traceback.format_exc(limit=1)
+            )
+            return
+        self._touch_active()
+        self.main.refresh_all(reset_view=False)
+
+    def _refresh_compass(self, obj) -> None:
+        """Show the compass row (and its current value) for wind data only."""
+        has_wind = hasattr(obj, "set_compass_correction") and (
+            "W_direction" in obj.data.columns or "W_direc" in obj.data.columns
+        )
+        self.compass_row.setVisible(has_wind)
+        if not has_wind:
+            return
+        value = obj.compass_correction
+        self.compass_spin.blockSignals(True)
+        self.compass_spin.setValue(value)
+        self.compass_spin.blockSignals(False)
+        self.compass_state.setText(
+            f"Applied: {value:+.1f}°" if value else "Not corrected (as measured)"
+        )
+
     @staticmethod
     def _to_float(text: str):
         """Parse a field as a float (decimal point or comma), None when blank."""
@@ -422,6 +477,7 @@ class MetadataTab(QtWidgets.QWidget):
         self.density_row.setVisible(is2d)
         self.crop_row.setVisible(is2d)
         self.diff_row.setVisible(is2d)
+        self._refresh_compass(obj)
         if is2d:
             self.density_spin.blockSignals(True)
             self.density_spin.setValue(float(getattr(obj, "density", 1.0)))

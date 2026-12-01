@@ -11,6 +11,7 @@ from typing import List, Optional
 import pandas as pd
 
 from ...aerosol3d import Aerosol3d
+from ...environmental import Environmental1D
 from ...intercomparison import combine_measurements, combine_size_ranges
 from ...loaders.dev_weather import read_devlabs_header
 from ..logic import attention, helpers
@@ -37,7 +38,9 @@ from ..tabs import (
     SinglePSDTab,
     SummaryTab,
     TimeSeriesTab,
+    WindRoseTab,
 )
+from ..tabs.windrose import has_wind
 from ..view import theme
 from ..view.assets import icon_path
 from ..view.numbers import use_decimal_point
@@ -960,10 +963,20 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(0, lambda: self.refresh_all(reset_view=False))
 
     def _shape_sig(self) -> str:
-        """Tab-set signature for the active dataset ("1d" / "2d" / "3d")."""
+        """Tab-set signature: the active dataset's shape ("1d" / "2d" / "3d",
+        "env" for a weather/environmental logger), plus "+wind" while any
+        dataset carries wind (which adds the Wind rose pane)."""
         if isinstance(self.active_obj, Aerosol3d) and self.active_obj.is_correlated:
-            return "3d"
-        return "2d" if (self.obj is not None and helpers.is_2d(self.obj)) else "1d"
+            sig = "3d"
+        elif self.obj is not None and helpers.is_2d(self.obj):
+            sig = "2d"
+        elif isinstance(self.obj, Environmental1D):
+            sig = "env"
+        else:
+            sig = "1d"
+        if any(has_wind(ds.obj) for ds in self.project.datasets):
+            sig += "+wind"
+        return sig
 
     def _ensure_tabs(self) -> None:
         """Rebuild tabs only when the active dataset's shape (1D/2D/3D) changes."""
@@ -1192,12 +1205,15 @@ class MainWindow(QtWidgets.QMainWindow):
         meta = MetadataTab(self)
         ts = TimeSeriesTab(self)
         ts.attach_adjust_controls(self.adjust_box)
-        decay = DecayTab(self)
         self.tabs.add_tab(raw, "Raw data", 0)
         self.tabs.add_tab(meta, "Metadata", 0)
         self.tabs.add_tab(ts, "Time series", 0)
-        self.tabs.add_tab(decay, "Decay / Source", 0)
-        self._tabs += [raw, meta, ts, decay]
+        self._tabs += [raw, meta, ts]
+        # Decay / source fitting is for particle concentrations, not weather.
+        if not isinstance(self.obj, Environmental1D):
+            decay = DecayTab(self)
+            self.tabs.add_tab(decay, "Decay / Source", 0)
+            self._tabs.append(decay)
 
         # Single-view 2D plots that follow the active dataset (top row): the
         # heatmap, PM bands, and the single-dataset PSD pane (which fits).
@@ -1229,6 +1245,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tabs.add_tab(correlation, "Correlation", 1)
         self.tabs.add_tab(psd_cmp, "PSD comparison", 1)
         self._tabs += [summ, overlay, correlation, psd_cmp]
+        # Wind rose: once any dataset brings wind (a weather station).
+        if any(has_wind(ds.obj) for ds in self.project.datasets):
+            rose = WindRoseTab(self)
+            self.tabs.add_tab(rose, "Wind rose", 1)
+            self._tabs.append(rose)
 
         self.tabs.finalize()
         # Restore the previously open pane when it survived the rebuild.

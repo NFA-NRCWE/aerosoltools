@@ -326,15 +326,16 @@ def _apply_axes_settings(ax, s: AxesSettings, rc: dict) -> None:
 
 
 def axes_kind(ax) -> str:
-    """Classify an axes: "colorbar", "3d" or "plain".
+    """Classify an axes: "colorbar", "3d", "polar" or "plain".
 
     Only the label is editable on a colour bar (its range follows the plot's
-    colour scaling) and limits/scale are left to the 3-D pane's own controls.
+    colour scaling), and limits/scale are left to the 3-D pane's and the wind
+    rose's own controls.
     """
     if getattr(ax, "_colorbar", None) is not None:
         return "colorbar"
-    if getattr(ax, "name", "") == "3d":
-        return "3d"
+    if getattr(ax, "name", "") in ("3d", "polar"):
+        return getattr(ax, "name")
     return "plain"
 
 
