@@ -518,7 +518,7 @@ EXPORT_DPI = 300
 EXPORT_MARKER_SCALE = 3.0
 
 
-def export_rc() -> dict:
+def export_rc(style: str = "light") -> dict:
     """Return the rcParams overrides used when rendering a figure for export.
 
     The font-size and line-width entries are deliberately generous: an 8×5-inch
@@ -526,10 +526,14 @@ def export_rc() -> dict:
     large here render as a comfortable 7–10 pt at print scale. They are applied
     to the saved figure's artists by :func:`gui.tabs._base._enlarge_for_export`
     (rcParams alone do not resize an already-built figure).
+
+    Args:
+        style: "light" (default; the white print look) or "dark" (the GUI's
+            dark palette, e.g. for dark slides). Only the colours differ.
     """
     from cycler import cycler
 
-    return {
+    rc = {
         "figure.facecolor": "white",
         "axes.facecolor": "white",
         "savefig.facecolor": "white",
@@ -562,3 +566,24 @@ def export_rc() -> dict:
         "legend.labelcolor": "#1f2933",
         "font.size": 14,
     }
+    if style == "dark":
+        p = _DARK
+        rc.update(
+            {
+                "figure.facecolor": p["PANEL"],
+                "axes.facecolor": p["PLOT_BG"],
+                "savefig.facecolor": p["PANEL"],
+                "axes.edgecolor": p["AXES_EDGE"],
+                "axes.labelcolor": p["TEXT"],
+                "axes.titlecolor": p["TEXT"],
+                "text.color": p["TEXT"],
+                "axes.prop_cycle": cycler(color=_CYCLE["dark"]),
+                "grid.color": p["BORDER"],
+                "xtick.color": p["MUTED"],
+                "ytick.color": p["MUTED"],
+                "legend.facecolor": p["PANEL"],
+                "legend.edgecolor": p["BORDER"],
+                "legend.labelcolor": p["TEXT"],
+            }
+        )
+    return rc

@@ -109,10 +109,14 @@ class _PlotTab(QtWidgets.QWidget):
         # A "Save plot…" button; subclasses add it to their controls row.
         self.save_btn = QtWidgets.QPushButton("Save plot…")
         self.save_btn.setToolTip(
-            "Save the current plot as a high-resolution image (PNG / PDF / SVG) "
-            "using the light export style."
+            "Preview the plot as it will be saved, adjust its size, text, line "
+            "width, labels, ranges and legend, then save it (PNG / PDF / SVG) "
+            "or copy it, in the light export style."
         )
         self.save_btn.clicked.connect(self.save_figure)
+        # Figure size (cm) of this tab's last export, offered next time
+        # (kept for the session only; not saved in the project).
+        self._export_size_cm = None
 
         # Direct-manipulation navigation: scroll to zoom toward the cursor and
         # right-drag to pan, so the toolbar tools are rarely needed. Panes gate
@@ -293,38 +297,41 @@ class _PlotTab(QtWidgets.QWidget):
         return f"{base}_{self.export_tag}"
 
     def save_figure(self) -> None:
-        """Save the plot for publication: high-DPI, light, with enlarged text.
+        """Preview the export, let the user adjust it, then save (GitHub #46).
 
-        Saves the *live* on-screen figure — so any interactive edits (relabelled
-        axes, recoloured curves) and the current zoom are kept. The save runs on
-        a detached copy that is restyled to a light, print-friendly look (white
-        background, dark frame/labels) **and** has its text and line widths
-        enlarged to publication sizes, so the figure stays legible once it is
-        placed (and usually shrunk) on a page. Data-artist colours are left as
-        shown and the on-screen figure is never modified.
+        Opens :class:`~._export_preview.ExportPreviewDialog` on the *live*
+        figure — so interactive edits (relabelled axes, recoloured curves) and
+        the current zoom carry over. The dialog shows a detached copy restyled
+        to the light print look with publication text sizes, and lets the user
+        change figure size/aspect, text sizes, line width, titles, axis labels,
+        ranges, scales and the legend before saving or copying. Data and
+        colours are left as shown and the on-screen figure is never modified.
+        Only the chosen figure size is remembered (per tab, for the session).
         """
         if self.obj is None:
             return
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self,
-            "Save plot",
-            f"{self._export_stem()}.png",
-            "PNG image (*.png);;PDF document (*.pdf);;SVG image (*.svg)",
-        )
-        if not path:
-            return
+        # Imported here: _export_preview imports the restyle helpers from this
+        # module, so a top-level import would be circular.
+        from ._export_preview import ExportPreviewDialog
+
         try:
-            rc = theme.export_rc()
-            fig = _detached_copy(self.figure)
-            _lighten_for_export(fig, rc)
-            _enlarge_for_export(fig, rc)
-            fig.savefig(path, dpi=theme.EXPORT_DPI, facecolor=fig.get_facecolor())
+            dlg = ExportPreviewDialog(
+                self,
+                self.figure,
+                default_stem=self._export_stem(),
+                remembered_size=self._export_size_cm,
+            )
         except Exception:
             QtWidgets.QMessageBox.warning(
                 self, "Save failed", traceback.format_exc(limit=2)
             )
             return
-        QtWidgets.QMessageBox.information(self, "Saved", f"Plot saved to:\n{path}")
+        if dlg.exec_() != QtWidgets.QDialog.Accepted or not dlg.saved_path:
+            return
+        self._export_size_cm = dlg.settings.size_cm
+        QtWidgets.QMessageBox.information(
+            self, "Saved", f"Plot saved to:\n{dlg.saved_path}"
+        )
 
     def refresh(self) -> None:  # pragma: no cover - overridden
         """Redraw the tab from the current object (overridden by subclasses)."""
