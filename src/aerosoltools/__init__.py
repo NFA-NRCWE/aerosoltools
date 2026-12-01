@@ -29,6 +29,8 @@ DustTrak
     DustTrak PM mass fractions; see ``.pm1`` / ``.pm2_5`` / … / ``.total``.
 ELPI
     Electrical low-pressure impactor (density-dependent size axis).
+Ranger
+    Ranger PM mass fractions (PM1 / PM2.5 / PMrsp / PM10 / TSP).
 
 Non-particle instruments (no ``total_concentration``; use their domain
 accessors and ``.dtype`` / ``.unit`` metadata instead):
@@ -84,6 +86,27 @@ load_tiger_file
 load_data_from_folder
     Dispatch the appropriate loader over all files in a folder and
     return the combined dataset(s).
+load_all
+    Like :func:`load_file`, but always returns a list -- use it when the
+    file may hold several measured components (e.g. a multi-head Ranger
+    export) and the calling code must not care which.
+
+Exposure & dose
+---------------
+icrp_deposition_fraction
+    ICRP 66 regional lung-deposition fraction as a function of particle
+    size (head airways / tracheobronchial / alveolar / total). The
+    size-resolved classes expose it as ``deposition_fraction``,
+    ``deposited_size_distribution``, ``deposition_calc``,
+    ``deposited_dose`` and ``plot_deposition``.
+inhalable_fraction
+    ICRP 66 inhalability — the fraction of ambient particles drawn into
+    the airways at all.
+load_exposure_limits
+    Danish occupational exposure limits for dust (Bilag 2, Afsnit B of the
+    limit-value order), parsed from Retsinformation and tagged with the
+    order's number and date. Fetching a newer order lives in
+    :mod:`aerosoltools.exposure_limits`.
 
 Intercomparison (multi-dataset) workflows
 -----------------------------------------
@@ -128,6 +151,11 @@ Typical usage example
 """
 
 from ._core.decay import DecayResult, decay_curve
+from ._core.deposition import (
+    REGION_LABELS,
+    icrp_deposition_fraction,
+    inhalable_fraction,
+)
 from ._core.fitting import PSDFitResult, lognormal_modes
 from .acsm_simple import ACSM_simple
 from .aerosol1d import Aerosol1D
@@ -137,8 +165,9 @@ from .aethalometer import Aethalometer
 from .discmini import DiSCmini
 from .dusttrak import DustTrak
 from .elpi import ELPI
-from .ranger import Ranger
 from .environmental import Environmental1D
+from .ranger import Ranger
+from .exposure_limits import ExposureLimit, ExposureLimitList, load_exposure_limits
 from .gas1d import Gas1D
 from .intercomparison import (
     bland_altman_analysis,
@@ -148,13 +177,13 @@ from .intercomparison import (
     fit_data,
     plot_correlation,
     wind_rose,
-    wind_rose_inv,
 )
 from .loaders import (
     INSTRUMENT_LOADERS,
     LoaderError,
     detect_instrument,
     load_aethalometer_file,
+    load_all,
     load_aps_file,
     load_cpc_file,
     load_data_from_folder,
@@ -187,7 +216,7 @@ __all__ = [
     "DiSCmini",
     "DustTrak",
     "ELPI",
-    "Ranger"
+    "Ranger",
     # Non-particle classes
     "ACSM_simple",
     "Aethalometer",
@@ -202,15 +231,23 @@ __all__ = [
     "combine_measurements",
     "calibrate_against_reference",
     "wind_rose",
-    "wind_rose_inv",
     # Size-distribution fitting
     "lognormal_modes",
     "PSDFitResult",
     # Decay fitting
     "DecayResult",
     "decay_curve",
+    # Lung deposition (ICRP 66)
+    "icrp_deposition_fraction",
+    "inhalable_fraction",
+    "REGION_LABELS",
+    # Occupational exposure limits
+    "load_exposure_limits",
+    "ExposureLimit",
+    "ExposureLimitList",
     # Loading: auto-detect entry point + registry + error base
     "load_file",
+    "load_all",
     "detect_instrument",
     "INSTRUMENT_LOADERS",
     "LoaderError",
