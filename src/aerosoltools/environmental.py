@@ -68,6 +68,39 @@ class Environmental1D(_NonParticleMixin, Aerosol1D):
         return self._require("W_speed")
 
     @property
+    def compass_correction(self) -> float:
+        """Degrees currently added to the wind direction (0 = as measured)."""
+        return float(self._meta.get("compass_correction", 0.0))
+
+    def set_compass_correction(self, degrees: float) -> "Environmental1D":
+        """Correct the wind direction for a station not aligned to true north.
+
+        Sets the total correction: every wind-direction value becomes
+        ``(measured + degrees) % 360``. Calling it again replaces the earlier
+        correction instead of adding to it, and ``0`` restores the measured
+        directions. The value is kept in ``metadata["compass_correction"]``.
+
+        Args:
+            degrees (float): Correction in degrees, positive clockwise. If the
+                station's north mark points 10° east of true north, a wind
+                from true north reads 350°, so enter ``+10``.
+
+        Returns:
+            Environmental1D: ``self``, corrected in place.
+
+        Raises:
+            AttributeError: If the data has no wind-direction channel.
+        """
+        column = "W_direc" if "W_direc" in self._data.columns else "W_direction"
+        if "W_direction" in self._data.columns:
+            column = "W_direction"
+        self._require(column)
+        change = float(degrees) - self.compass_correction
+        self._data[column] = (self._data[column] + change) % 360
+        self._meta["compass_correction"] = float(degrees)
+        return self
+
+    @property
     def wind_direction(self) -> pd.Series:
         """Wind direction (°): where the wind comes from, clockwise from north."""
         if "W_direction" not in self._data.columns and "W_direc" in self._data.columns:

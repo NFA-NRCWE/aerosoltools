@@ -674,6 +674,39 @@ def bland_altman_analysis(
     return fig, ax
 
 
+def _shared_activity(wind, data, activity: str | None) -> str:
+    """Make ``activity`` mean the same periods on the wind and the data.
+
+    ``None`` and ``"All data"`` need nothing: each dataset's "All data" is its
+    own record, and the pairing keeps only the times both cover. Another
+    activity marked on only one of the two is projected onto the other; one
+    marked on both must have the same periods there.
+
+    Returns:
+        str: The activity name to select on both (``"All data"`` for None).
+
+    Raises:
+        ValueError: If the activity is on neither dataset, or its periods
+            differ between them.
+    """
+    if activity is None or activity == "All data":
+        return "All data"
+    if activity in wind.activities:
+        if activity in data.activities:
+            if wind.activity_periods[activity] != data.activity_periods[activity]:
+                raise ValueError(
+                    f"{activity} is defined differently between weather station "
+                    "and data"
+                )
+        else:
+            data.mark_activities(wind.activity_periods)
+    elif activity in data.activities:
+        wind.mark_activities(data.activity_periods)
+    else:
+        raise ValueError(f"The chosen activity: {activity} is not in either dataset")
+    return activity
+
+
 def wind_rose(
     X,
     Y,
@@ -815,22 +848,7 @@ def wind_rose(
     )
 
     # Mark activities and ensure shared list
-    if activity is None:
-        activity = "All data"
-    elif activity in wind.activities:
-        if activity in data.activities:
-            if wind.activity_periods[activity] == data.activity_periods[activity]:
-                pass
-            else:
-                raise ValueError(
-                    f"{activity} is defined differently between weather station and data"
-                )
-        else:
-            data.mark_activities(wind.activity_periods)
-    elif activity in data.activities:
-        wind.mark_activities(data.activity_periods)
-    else:
-        raise ValueError(f"The chosen activity: {activity} is not in either dataset")
+    activity = _shared_activity(wind, data, activity)
 
     if "W_direction" in wind.data.columns:
         df = {"w_dir": wind.get_activity_data(activity)["W_direction"]}
@@ -1165,22 +1183,7 @@ def wind_rose_inv(
     )
 
     # Mark activities and ensure shared list
-    if activity is None:
-        activity = "All data"
-    elif activity in wind.activities:
-        if activity in data.activities:
-            if wind.activity_periods[activity] == data.activity_periods[activity]:
-                pass
-            else:
-                raise ValueError(
-                    f"{activity} is defined differently between weather station and data"
-                )
-        else:
-            data.mark_activities(wind.activity_periods)
-    elif activity in data.activities:
-        wind.mark_activities(data.activity_periods)
-    else:
-        raise ValueError(f"The chosen activity: {activity} is not in either dataset")
+    activity = _shared_activity(wind, data, activity)
 
     # Validate wind data
     if "W_direction" in wind.data.columns:
