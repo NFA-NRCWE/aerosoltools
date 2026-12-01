@@ -130,3 +130,13 @@ def test_show_activities_shades_and_keeps_the_means(win, cls_name):
     labels, _ = _texts(tab.ax)
     assert "Sanding" not in labels
     assert not tab.ax.patches
+
+
+@pytest.mark.parametrize("cls_name", ["pm", "dep"])
+def test_activities_are_drawn_behind_the_data(win, cls_name):
+    win.project.add_activity("Sanding", W0, W1)
+    tab = _tab(win, cls_name)
+    spans = [p.get_zorder() for p in tab.ax.patches]
+    data = [a.get_zorder() for a in (*tab.ax.collections, *tab.ax.lines)]
+    assert spans and data
+    assert max(spans) < min(data)

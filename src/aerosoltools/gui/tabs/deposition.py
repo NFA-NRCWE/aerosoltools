@@ -18,6 +18,9 @@ from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
 from ._zoommeans import LegendMeans
 
+#: Activity spans sit behind the bands/curves (fills are at zorder 1).
+_ACTIVITY_ZORDER = 0.6
+
 #: One colour per region, from the same colour-blind-safe palette the PM-bands
 #: pane uses, so the two panes read alike. Total is grey: it is the sum of the
 #: other three, not a fourth region alongside them.
@@ -182,7 +185,11 @@ class DepositionTab(_PlotTab):
         handles, labels = ax.get_legend_handles_labels()
         if self.show_acts.isChecked():
             helpers.shade_activities(
-                ax, self.obj, colors=self.main.project.activity_colors, legend=False
+                ax,
+                self.obj,
+                colors=self.main.project.activity_colors,
+                legend=False,
+                zorder=_ACTIVITY_ZORDER,
             )
             # After the curves, so LegendMeans (which rewrites entries by
             # index) still finds the curves first.

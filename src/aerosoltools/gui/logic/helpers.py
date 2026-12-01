@@ -335,6 +335,7 @@ def shade_activities(
     include_all_data: bool = False,
     colors: dict | None = None,
     legend: bool = True,
+    zorder: float = 1,
 ) -> None:
     """Shade each activity period on ``ax`` as a translucent vertical span.
 
@@ -353,6 +354,8 @@ def shade_activities(
     Pass ``legend=False`` when the caller builds the legend itself (e.g. the
     PM bands / Deposition panes, whose legend means are updated by entry
     index); the spans keep their activity names as labels for that.
+    ``zorder`` sets the spans' draw order; filled data (``fill_between``)
+    also sits at 1, so pass e.g. 0.6 to keep the spans behind it.
     """
     periods = getattr(obj, "_activity_periods", {})
     periods = _clamp_periods_to_data(periods, obj)
@@ -363,7 +366,7 @@ def shade_activities(
         ax,
         periods,
         selected,
-        zorder=1,
+        zorder=zorder,
         legend=legend,
         legend_kw={"loc": "upper right", "fontsize": 8},
         colors=colors,

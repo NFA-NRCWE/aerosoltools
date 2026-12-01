@@ -12,6 +12,9 @@ from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
 from ._zoommeans import LegendMeans
 
+#: Activity spans sit behind the bands/curves (fills are at zorder 1).
+_ACTIVITY_ZORDER = 0.6
+
 #: A categorical, high-contrast palette (Okabe–Ito, colour-blind safe) so the
 #: bands stay easy to tell apart — unlike the old pale diverging scheme whose
 #: middle colours (and the first band's edge) looked alike.
@@ -185,7 +188,11 @@ class PMBandsTab(_PlotTab):
         )
         if self.show_acts.isChecked():
             helpers.shade_activities(
-                ax, self.obj, colors=self.main.project.activity_colors, legend=False
+                ax,
+                self.obj,
+                colors=self.main.project.activity_colors,
+                legend=False,
+                zorder=_ACTIVITY_ZORDER,
             )
             # After the bands, so LegendMeans (which rewrites entries by
             # index) still finds the bands first.
