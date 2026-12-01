@@ -87,6 +87,14 @@ def _gap_item(obj):
     )
 
 
+def _has_wind_direction(obj) -> bool:
+    """True for data with a wind direction that can be compass-corrected."""
+    cols = getattr(getattr(obj, "data", None), "columns", [])
+    return hasattr(obj, "set_compass_correction") and (
+        "W_direction" in cols or "W_direc" in cols
+    )
+
+
 def computed_items(ds) -> List[AttentionItem]:
     """Every item that applies to ``ds``, before dismissals are taken off."""
     obj = ds.obj
@@ -123,6 +131,17 @@ def computed_items(ds) -> List[AttentionItem]:
                 "elpi_density",
                 f"ELPI density changed in aerosoltools ({float(original):g} → "
                 f"{density:g} g/cm³), not by the ELPI software",
+                GOTO_METADATA,
+            )
+        )
+    if _has_wind_direction(obj) and not float(
+        meta.get("compass_correction", 0.0) or 0.0
+    ):
+        items.append(
+            AttentionItem(
+                "compass",
+                "Check the wind direction's compass alignment (no compass "
+                "correction applied); dismiss if the station points true north",
                 GOTO_METADATA,
             )
         )
@@ -192,6 +211,16 @@ def join_notes(datasets) -> List[str]:
         if len(corrected) > 1:
             notes.append(
                 "Joined recordings of which only some were diffusion-corrected"
+            )
+    if all(_has_wind_direction(o) for o in objs):
+        compass = distinct(
+            float((o.metadata or {}).get("compass_correction", 0.0) or 0.0)
+            for o in objs
+        )
+        if len(compass) > 1:
+            notes.append(
+                "Joined recordings with different compass corrections: "
+                + ", ".join(f"{c:+g}°" for c in compass)
             )
     shifts = distinct(
         float((o.metadata or {}).get("time_shift_s", 0.0) or 0.0) for o in objs

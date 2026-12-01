@@ -160,3 +160,49 @@ def test_an_older_project_starts_with_the_time_shift_check_dismissed():
     entry = _migrate_manifest(manifest)["datasets"][0]
     assert entry["dismissed"] == ["time_shift"]
     assert entry["load_warnings"] == [] and entry["notes"] == []
+
+
+_DEVLABS = os.path.join(_DATA, "Devlabs", "timeseries_line_chart_temperature(0).csv")
+
+
+def test_weather_station_asks_for_the_compass_alignment(app):
+    from aerosoltools.gui.app.main_window import MainWindow
+    from aerosoltools.gui.logic import attention
+
+    win = MainWindow()
+    win.load_file(_DEVLABS)
+    ds = win.project.active
+    assert "compass" in _keys(win)
+    item = next(i for i in win.sidebar.attention_items(ds.id) if i.key == "compass")
+    assert item.goto == attention.GOTO_METADATA
+    assert "diffusion" not in _keys(win) and "density" not in _keys(win)
+
+    meta = _metadata_tab(win)
+    meta.compass_spin.setValue(12)
+    meta._apply_compass()
+    assert "compass" not in _keys(win)  # addressed by applying a correction
+    meta.compass_spin.setValue(0)
+    meta._apply_compass()
+    assert "compass" in _keys(win)  # back to uncorrected
+
+    win.sidebar.attention_dismiss.emit(ds.id, "compass")  # station is aligned
+    assert "compass" not in _keys(win)
+
+
+def test_particle_data_has_no_compass_item(win):
+    assert "compass" not in _keys(win)
+
+
+def test_joining_stations_with_different_compass_corrections_is_noted():
+    import aerosoltools as at
+    from aerosoltools.gui.logic import attention
+    from aerosoltools.gui.state.project import Dataset
+
+    a = at.load_devlabs_file(_DEVLABS)
+    b = at.load_devlabs_file(_DEVLABS)
+    b.set_compass_correction(8)
+    datasets = [
+        Dataset(obj=o, source_path=_DEVLABS, instrument_key="DevLabs") for o in (a, b)
+    ]
+    notes = attention.join_notes(datasets)
+    assert any("compass corrections: +0°, +8°" in n for n in notes), notes
