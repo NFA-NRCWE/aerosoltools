@@ -12,6 +12,7 @@ import pandas as pd
 
 from ...aerosol3d import Aerosol3d
 from ...intercomparison import combine_measurements, combine_size_ranges
+from ...loaders.dev_weather import read_devlabs_header
 from ..logic import attention, helpers
 from ..logic.adjustments import AdjustmentsBox
 from ..logic.loaders import (
@@ -48,6 +49,26 @@ from ..view.widgets import (
 )
 from .exposure_limits_dialog import ExposureLimitsDialog
 from .sidebar import DatasetSidebar
+
+
+def _one_path_per_devlabs_station(paths) -> list:
+    """Drop all but the first DevLabs export per folder and station.
+
+    Opening one DevLabs export loads every export of its station in that
+    folder, so selecting several of them must not load the campaign again for
+    each one. Other files pass through unchanged, in order.
+    """
+    seen: set = set()
+    out = []
+    for path in paths:
+        head = read_devlabs_header(path)
+        if head is not None:
+            key = (os.path.dirname(os.path.abspath(path)), head[1])
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(path)
+    return out
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -529,6 +550,10 @@ class MainWindow(QtWidgets.QMainWindow):
             if len(objs) > 1:
                 measure = getattr(one, "metadata", {}).get("measurement")
                 label = f"{stem} - {measure}" if measure else None
+            elif instrument == "DevLabs":
+                # One export stands for the whole campaign: name the station.
+                station = getattr(one, "metadata", {}).get("serial_number")
+                label = f"DevLabs {station}" if station else None
             ds = Dataset(
                 obj=one,
                 source_path=path,
@@ -566,7 +591,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 falling back to the instrument selector.
         """
         last = None
-        for path in paths:
+        for path in _one_path_per_devlabs_station(paths):
             # If an instrument was explicitly provided, force that loader.
             # Otherwise, let _load_obj identify the file by:
             # content sniffer -> filename convention -> user-facing error.

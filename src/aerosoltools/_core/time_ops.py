@@ -5,12 +5,39 @@ from __future__ import annotations
 import datetime as dt
 from typing import TYPE_CHECKING, Callable, Optional, Union
 
+import numpy as np
 import pandas as pd
 
 if TYPE_CHECKING:  # avoid a circular import at runtime; only for type hints
     from ..aerosol1d import Aerosol1D
 
 DateLike = Union[dt.datetime, pd.Timestamp]
+
+#: Columns that hold directions in degrees (e.g. a weather station's wind
+#: direction). :meth:`TimeOpsMixin.timerebin` averages them as directions.
+DIRECTION_COLUMNS: tuple[str, ...] = ("W_direction",)
+
+
+def circular_mean_deg(values: pd.Series, freq: str) -> pd.Series:
+    """Average directions in degrees per time step, as directions.
+
+    The mean of 350° and 10° is 0°, not 180°: each value becomes a unit
+    vector, the vectors are averaged, and the result is the vector's angle
+    (0-360°). A step with no values is NaN, as is one whose vectors cancel
+    exactly (e.g. 90° and 270°).
+
+    Args:
+        values (pandas.Series): Directions in degrees on a DatetimeIndex.
+        freq (str): pandas offset alias of the time step.
+
+    Returns:
+        pandas.Series: The mean direction per time step.
+    """
+    rad = np.deg2rad(pd.to_numeric(values, errors="coerce").astype(float))
+    sin = np.sin(rad).resample(freq).mean()
+    cos = np.cos(rad).resample(freq).mean()
+    mean = np.rad2deg(np.arctan2(sin, cos)) % 360
+    return mean.where(np.hypot(sin, cos) > 1e-9)
 
 
 class TimeOpsMixin:
@@ -120,7 +147,10 @@ class TimeOpsMixin:
         Notes:
             Detailed description:
                 Numeric columns in self.data are resampled using the chosen
-                method, while boolean columns are aggregated with a logical
+                method; with ``"mean"``, a direction column (see
+                :data:`DIRECTION_COLUMNS`, e.g. ``"W_direction"``) gets the
+                direction mean of :func:`circular_mean_deg` instead, so 350°
+                and 10° average to 0°. Boolean columns are aggregated with a logical
                 maximum so that any True within a time step keeps it True; a
                 time step with no original samples is False. The resulting
                 DataFrame is reindexed to a fully regular time grid between
@@ -154,6 +184,11 @@ class TimeOpsMixin:
             if numeric_cols
             else pd.DataFrame()
         )
+        if method == "mean":
+            # A wind direction is averaged as a direction, not as a number.
+            for col in DIRECTION_COLUMNS:
+                if col in numeric_cols:
+                    rebinned_numeric[col] = circular_mean_deg(self._data[col], freq)
         # An empty time step has no maximum (NaN); fill it False *before* the
         # cast, which would otherwise turn NaN into True.
         rebinned_bool = (

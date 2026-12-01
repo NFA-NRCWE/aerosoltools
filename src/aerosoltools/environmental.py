@@ -45,6 +45,8 @@ class Environmental1D(_NonParticleMixin, Aerosol1D):
     @property
     def temperature(self) -> pd.Series:
         """Air temperature (°C)."""
+        if "Temperature" not in self._data.columns and "Temp" in self._data.columns:
+            return self._data["Temp"]
         return self._require("Temperature")
 
     @property
@@ -67,8 +69,10 @@ class Environmental1D(_NonParticleMixin, Aerosol1D):
 
     @property
     def wind_direction(self) -> pd.Series:
-        """Wind direction (°)."""
-        return self._require("W_direc")
+        """Wind direction (°): where the wind comes from, clockwise from north."""
+        if "W_direction" not in self._data.columns and "W_direc" in self._data.columns:
+            return self._data["W_direc"]  # older name
+        return self._require("W_direction")
 
     @property
     def CO(self) -> pd.Series:

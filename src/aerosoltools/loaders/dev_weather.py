@@ -1,320 +1,241 @@
-import numpy as np
+"""Loader for DevLabs weather-station exports (:func:`load_devlabs_file`).
+
+The DevLabs web portal exports one CSV per parameter and period, named like
+``timeseries_line_chart_temperature(0).csv`` or
+``timeseries_bar_chart_wind_speed(2).csv``. Each file has three ``;``-separated
+columns::
+
+    Timestamp;Entity Name;Temperature
+    2026-06-04 11:53:07;DG-0001A;16.948
+
+``Entity Name`` is the station ID; the third header names the parameter. A
+measurement campaign is a folder of such files (several parameters, several
+periods each), which :func:`load_devlabs_file` combines into one
+:class:`~aerosoltools.Environmental1D` on a regular time grid.
+"""
+
+from __future__ import annotations
+
+import re
+import warnings
+from pathlib import Path
+from typing import Optional
+
 import pandas as pd
 
 from ..environmental import Environmental1D
-from .support.parsing import _detect_delimiter, load_data_from_folder
+from .support.construct import build_1d
 
-###############################################################################
+#: Header name in a DevLabs export -> channel name, unit and plot label.
+#: Channels follow the names the rest of the package uses (Fourtec's
+#: "Temperature"/"RH", and "W_direction"/"W_speed" for the wind roses).
+DEVLABS_CHANNELS: dict[str, tuple[str, str, str]] = {
+    "Temperature": ("Temperature", "°C", "Temperature"),
+    "Relative Humidity": ("RH", "%", "RH"),
+    "Wind Speed": ("W_speed", "m/s", "Wind speed"),
+    "Wind Direction": ("W_direction", "°", "Wind direction"),
+    "PM2.5": ("PM2.5", "µg/m³", "PM2.5"),
+    "CO2": ("CO2", "ppm", "CO$_2$"),
+    "CO": ("CO", "ppm", "CO"),
+    "NO2": ("NO2", "ppb", "NO$_2$"),
+}
+
+_HEADER_START = ("timestamp", "entity name")
+
+
+def _clean_header(name: str) -> str:
+    """Header text without HTML tags (the portal writes ``CO<sub>2</sub>``)."""
+    return re.sub(r"<[^>]+>", "", str(name)).strip()
+
+
+def read_devlabs_header(file: str | Path) -> Optional[tuple[str, str]]:
+    """Return ``(parameter header, station ID)`` of a DevLabs export, else None.
+
+    Reads only the first two lines, so it is cheap enough for detection.
+
+    Args:
+        file (str | Path): Path to a file that may be a DevLabs export.
+
+    Returns:
+        tuple[str, str] | None: The cleaned parameter header (e.g.
+        ``"Wind Direction"``) and the station ID (e.g. ``"DG-0001A"``), or
+        ``None`` if the file does not look like a DevLabs export.
+    """
+    try:
+        with open(file, encoding="utf-8-sig", errors="replace") as fh:
+            header = fh.readline().strip().split(";")
+            first = fh.readline().strip().split(";")
+    except OSError:
+        return None
+    if len(header) != 3 or tuple(h.strip().lower() for h in header[:2]) != (
+        _HEADER_START
+    ):
+        return None
+    station = first[1].strip() if len(first) == 3 else ""
+    return _clean_header(header[2]), station
+
+
+def _read_one(file: Path) -> tuple[str, str, pd.Series]:
+    """Read one export as ``(parameter header, station ID, series)``."""
+    head = read_devlabs_header(file)
+    if head is None:
+        raise ValueError(f"{file} is not a DevLabs export.")
+    parameter, station = head
+    df = pd.read_csv(file, sep=";", encoding="utf-8-sig")
+    times = pd.to_datetime(df.iloc[:, 0], format="%Y-%m-%d %H:%M:%S")
+    values = pd.to_numeric(df.iloc[:, 2], errors="coerce")
+    return parameter, station, pd.Series(values.to_numpy(), index=times)
+
+
+def _native_step(series: list[pd.Series]) -> str:
+    """The logger's sampling step (median spacing), as a whole-minute alias."""
+    diffs = pd.concat([s.index.to_series().diff() for s in series]).dropna()
+    if diffs.empty:
+        return "1min"
+    minutes = max(1, round(diffs.median().total_seconds() / 60))
+    return f"{minutes}min"
 
 
 def load_devlabs_file(
-    folder_path: str, freq="1min", start=None, end=None
+    folder_path: str | Path,
+    freq: Optional[str] = None,
+    start=None,
+    end=None,
 ) -> Environmental1D:
-    """Load a Fourtec Bluefish CSV or Excel export and return temperature and
-    relative humidity as an :class:`Environmental1D` time series.
+    """Load a DevLabs weather station's exports into one Environmental1D.
 
     Args:
-        file (str):
-            Path to the Fourtec export file (``.csv`` or ``.xlsx``).
+        folder_path (str | Path): The folder holding the station's exports,
+            or any one export in it. All DevLabs exports in that folder from
+            the same station are combined (other files are ignored), so
+            opening one file loads the whole campaign.
+        freq (str | None): Time step of the combined data, as a pandas
+            offset alias (e.g. ``"5min"``, ``"15min"``). ``None`` (default)
+            uses the station's own logging step (5 min for the DevLabs
+            portal exports), so no rows are left empty by an over-fine grid.
+        start: Optional start of the time window (timestamp or string).
+        end: Optional end of the time window (timestamp or string).
 
     Returns:
-        Environmental1D:
-            Fourtec measurements with a datetime index and columns for
-            temperature (°C) and relative humidity (%), plus basic metadata.
+        Environmental1D: One column per parameter, named after
+        :data:`DEVLABS_CHANNELS` (``Temperature``, ``RH``, ``W_speed``,
+        ``W_direction``, ``PM2.5``, ``CO2``, ``CO``, ``NO2``); an unknown
+        parameter keeps its header name. Metadata: ``instrument`` ``"DevLabs
+        Weatherstation"``, ``serial_number`` (the station ID), and per-channel
+        ``unit`` and ``dtype`` (plot label).
 
     Raises:
-        FileNotFoundError:
-            If ``file`` does not exist or cannot be opened.
-        UnicodeDecodeError:
-            If a ``.csv`` file cannot be decoded using the encodings tried by
-            ``_detect_delimiter``.
-        ValueError:
-            If the date/time fields in the export cannot be parsed into valid
-            timestamps. Check that the file uses the expected Fourtec formats.
+        FileNotFoundError: If ``folder_path`` does not exist.
+        ValueError: If no DevLabs export is found, or a folder holds exports
+            from more than one station (pass one of the files to pick the
+            station).
 
     Notes:
-        Detailed description:
-            This loader is tailored to Fourtec Bluefish logger exports produced
-            by the vendor software in either text (CSV) or Excel (XLSX) format.
-            The files typically contain a short header block followed by a
-            tabular data section with separate ``Date`` and ``Time`` columns
-            and channels for internal temperature and relative humidity.
+        Each parameter's periods are concatenated (duplicate timestamps
+        dropped) and every parameter is averaged onto the common grid with
+        :meth:`~aerosoltools.Aerosol1D.timerebin`, which averages wind
+        direction as a direction (vector mean), so 350° and 10° give 0°.
 
-            Internally, the function:
+    Examples:
+        .. code-block:: python
 
-            - Branches on the file extension:
+            import aerosoltools as at
 
-              - For ``.csv`` files:
-
-                - Uses ``_detect_delimiter`` to infer text encoding and
-                  field delimiter.
-                - Reads the main data block with :func:`pandas.read_csv`,
-                  skipping the header rows and selecting the expected columns
-                  (date, time, temperature, RH).
-                - Renames ``"Internal Digital Temperature"`` to
-                  ``"Temperature"`` and ``"Internal RH"`` to ``"RH"``.
-                - Combines the ``"Date"`` and ``"Time"`` columns into a single
-                  ``"Datetime"`` column using the format
-                  ``"%d-%m-%Y %H:%M:%S"`` and drops the original date/time
-                  columns.
-                - Extracts the instrument serial number from the header using
-                  :func:`numpy.genfromtxt`.
-
-              - For ``.xlsx`` files:
-
-                - Reads the main data block with :func:`pandas.read_excel`,
-                  again skipping header rows and selecting the same logical
-                  columns.
-                - Renames temperature and RH columns in the same way as for
-                  CSV.
-                - Builds ``"Datetime"`` by combining the separate date and time
-                  columns via :func:`datetime.datetime.combine`, then drops
-                  the original date/time columns.
-                - Extracts the serial number from the second row in the header
-                  area with a small :func:`pandas.read_excel` call.
-
-            - Constructs an :class:`Environmental1D` object using the core columns
-              ``"Datetime"``, ``"Temperature"``, and ``"RH"``.
-            - Populates metadata with:
-
-              - ``instrument`` set to ``"Fourtec"``,
-              - ``serial_number`` taken from the header,
-              - ``unit`` mapping: ``{"Temperature": "°C", "RH": "%"}``.
-
-            No additional channels are currently stored in ``extra_data``; only
-            the core environmental measurements are kept.
-
-      Examples:
-          Typical usage is to load a Fourtec logger file and use the
-          resulting temperature and RH time series alongside aerosol
-          measurements:
-
-          .. code-block:: python
-
-              import aerosoltools as at
-
-              # Load Fourtec data from CSV or Excel
-              fourtec = at.load_fourtec_file("data/Fourtec_export.csv")
-
-              # Inspect the data
-              print(fourtec.data.head())
-
-              # Check metadata (instrument, serial number, units)
-              print(fourtec.metadata)
-
-              # Plot temperature and RH over time
-              fig, ax = fourtec.plot_timeseries()
+            weather = at.load_devlabs_file("data/Devlabs")
+            weather.wind_direction.head()
     """
-    Parameters = ["Temp", "RH", "W_speed", "W_direction", "PM2.5", "CO2", "CO", "NO2"]
+    path = Path(folder_path)
+    if not path.exists():
+        raise FileNotFoundError(path)
+    wanted_station: Optional[str] = None
+    if path.is_file():
+        head = read_devlabs_header(path)
+        if head is None:
+            raise ValueError(f"{path} is not a DevLabs export.")
+        wanted_station = head[1]
+        folder = path.parent
+    else:
+        folder = path
 
-    Search_words = {
-        "Temp": "temperature",
-        "RH": "relative_humidity",
-        "W_speed": "wind_speed",
-        "W_direction": "wind_direction",
-        "PM2.5": "pm2.5",
-        "CO2": "carbon_dioxide",
-        "CO": "carbon_monoxide",
-        "NO2": "nitrogen_dioxide",
-    }
-    Data = {}
-    for param in Parameters:
-        Data[param] = load_data_from_folder(
-            folder_path,
-            load_parameter,
-            search_word=Search_words[param],
-            parameter=param,
+    found: dict[str, list[pd.Series]] = {}
+    stations: set[str] = set()
+    for file in sorted(folder.iterdir()):
+        if not file.is_file() or file.suffix.lower() != ".csv":
+            continue
+        head = read_devlabs_header(file)
+        if head is None or (wanted_station and head[1] != wanted_station):
+            continue
+        parameter, station, series = _read_one(file)
+        stations.add(station)
+        found.setdefault(parameter, []).append(series)
+
+    if not found:
+        raise ValueError(f"No DevLabs exports found in {folder}.")
+    if len(stations) > 1:
+        raise ValueError(
+            "The folder holds exports from several DevLabs stations "
+            f"({', '.join(sorted(stations))}); open one of the files to load "
+            "that station only."
         )
-        Data[param]._data[param] = pd.to_numeric(
-            Data[param].data[param], errors="coerce"
-        )
+    station = stations.pop()
 
-    # Extract serial number from header
-    SN = Data["Temp"]._meta["serial_number"]
-    for param in Parameters:
-        if Data[param]._meta["serial_number"] != SN:
-            raise ValueError("Trying to combine data from multiple sensors")
+    columns: dict[str, pd.Series] = {}
+    units: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    # Known channels in DEVLABS_CHANNELS order, then any others by name.
+    order = list(DEVLABS_CHANNELS)
+    for parameter in sorted(
+        found, key=lambda p: (order.index(p) if p in order else len(order), p)
+    ):
+        parts = found[parameter]
+        name, unit, label = DEVLABS_CHANNELS.get(parameter, (parameter, "", parameter))
+        series = pd.concat(parts).sort_index()
+        series = series[~series.index.duplicated(keep="first")]
+        columns[name] = series
+        if unit:
+            units[name] = unit
+        labels[name] = label
 
-    if start is None:
-        start = min([Data[i].time[0] for i in Parameters])
-    if end is None:
-        end = max([Data[i].time[-1] for i in Parameters])
-
-    df = {}
-    data = Data.copy()
-    for param in Parameters:
-        data[param]._data[param] = pd.to_numeric(
-            data[param].data[param], errors="coerce"
-        )
-
-    for param in Parameters:
-        df[param] = data[param].timerebin(freq, start, end).data[param]
-
-    Combined_df = pd.concat(df.values(), axis=1)
-
-    # Build Environmental1D with core variables only
-    devlabs = Environmental1D(Combined_df)
-    devlabs._meta["instrument"] = "DevLabs Weatherstation"
-    devlabs._meta["serial_number"] = SN
-    devlabs._meta["unit"] = {
-        "Temperature": "°C",
-        "RH": "%",
-        "W_speed": "m/s",
-        "W_direc": "°",
-        "PM2.5": "µg/m³",
-        "CO2": "ppm",
-        "CO": "ppm",
-        "NO2": "ppb",
-    }
-    devlabs._meta["dtype"] = {
-        "Temperature": "Temp",
-        "RH": "RH",
-        "W_speed": "W-speed",
-        "W_direc": "W-direc",
-        "PM2.5": "PM2.5",
-        "CO2": "CO$_2$",
-        "CO": "CO",
-        "NO2": "NO$_2$",
-    }
-
-    return devlabs
-
-
-###############################################################################
+    step = freq or _native_step(list(columns.values()))
+    raw = pd.DataFrame(columns)
+    raw.index.name = "Datetime"
+    weather = build_1d(
+        raw.reset_index(),
+        cls=Environmental1D,
+        instrument="DevLabs Weatherstation",
+        serial_number=station,
+        unit=units,
+    )
+    weather._meta["dtype"] = labels
+    weather.timerebin(freq=step, start=start, end=end)
+    return weather
 
 
 def load_parameter(file: str, parameter) -> Environmental1D:
-    """Load a Fourtec Bluefish CSV or Excel export and return temperature and
-    relative humidity as an :class:`Environmental1D` time series.
+    """Load a single DevLabs export as a one-channel Environmental1D.
+
+    Deprecated: use :func:`load_devlabs_file`, which accepts a single export
+    (and then loads all of its station's exports in that folder).
 
     Args:
-        file (str):
-            Path to the Fourtec export file (``.csv`` or ``.xlsx``).
+        file (str): Path to one DevLabs export.
+        parameter (str): Name to give the data column.
 
     Returns:
-        Environmental1D:
-            Fourtec measurements with a datetime index and columns for
-            temperature (°C) and relative humidity (%), plus basic metadata.
-
-    Raises:
-        FileNotFoundError:
-            If ``file`` does not exist or cannot be opened.
-        UnicodeDecodeError:
-            If a ``.csv`` file cannot be decoded using the encodings tried by
-            ``_detect_delimiter``.
-        ValueError:
-            If the date/time fields in the export cannot be parsed into valid
-            timestamps. Check that the file uses the expected Fourtec formats.
-
-    Notes:
-        Detailed description:
-            This loader is tailored to Fourtec Bluefish logger exports produced
-            by the vendor software in either text (CSV) or Excel (XLSX) format.
-            The files typically contain a short header block followed by a
-            tabular data section with separate ``Date`` and ``Time`` columns
-            and channels for internal temperature and relative humidity.
-
-            Internally, the function:
-
-            - Branches on the file extension:
-
-              - For ``.csv`` files:
-
-                - Uses ``_detect_delimiter`` to infer text encoding and
-                  field delimiter.
-                - Reads the main data block with :func:`pandas.read_csv`,
-                  skipping the header rows and selecting the expected columns
-                  (date, time, temperature, RH).
-                - Renames ``"Internal Digital Temperature"`` to
-                  ``"Temperature"`` and ``"Internal RH"`` to ``"RH"``.
-                - Combines the ``"Date"`` and ``"Time"`` columns into a single
-                  ``"Datetime"`` column using the format
-                  ``"%d-%m-%Y %H:%M:%S"`` and drops the original date/time
-                  columns.
-                - Extracts the instrument serial number from the header using
-                  :func:`numpy.genfromtxt`.
-
-              - For ``.xlsx`` files:
-
-                - Reads the main data block with :func:`pandas.read_excel`,
-                  again skipping header rows and selecting the same logical
-                  columns.
-                - Renames temperature and RH columns in the same way as for
-                  CSV.
-                - Builds ``"Datetime"`` by combining the separate date and time
-                  columns via :func:`datetime.datetime.combine`, then drops
-                  the original date/time columns.
-                - Extracts the serial number from the second row in the header
-                  area with a small :func:`pandas.read_excel` call.
-
-            - Constructs an :class:`Environmental1D` object using the core columns
-              ``"Datetime"``, ``"Temperature"``, and ``"RH"``.
-            - Populates metadata with:
-
-              - ``instrument`` set to ``"Fourtec"``,
-              - ``serial_number`` taken from the header,
-              - ``unit`` mapping: ``{"Temperature": "°C", "RH": "%"}``.
-
-            No additional channels are currently stored in ``extra_data``; only
-            the core environmental measurements are kept.
-
-      Examples:
-          Typical usage is to load a Fourtec logger file and use the
-          resulting temperature and RH time series alongside aerosol
-          measurements:
-
-          .. code-block:: python
-
-              import aerosoltools as at
-
-              # Load Fourtec data from CSV or Excel
-              fourtec = at.load_fourtec_file("data/Fourtec_export.csv")
-
-              # Inspect the data
-              print(fourtec.data.head())
-
-              # Check metadata (instrument, serial number, units)
-              print(fourtec.metadata)
-
-              # Plot temperature and RH over time
-              fig, ax = fourtec.plot_timeseries()
+        Environmental1D: The file's values, with the station ID as
+        ``serial_number``.
     """
-    # Branch on CSV vs Excel format
-
-    # Detect encoding and delimiter, then read main data block
-    encoding, delimiter = _detect_delimiter(file)
-    df = pd.read_csv(
-        file,
-        delimiter=delimiter,
-        encoding=encoding,
-        usecols=[0, 2],
+    warnings.warn(
+        "load_parameter is deprecated; use load_devlabs_file, which also "
+        "accepts a single export.",
+        DeprecationWarning,
+        stacklevel=2,
     )
-    df = df.rename(
-        columns={
-            "Timestamp": "Datetime",
-            df.columns[1]: parameter,
-        },
+    _, station, series = _read_one(Path(file))
+    df = series.rename(parameter).rename_axis("Datetime").reset_index()
+    return build_1d(
+        df,
+        cls=Environmental1D,
+        instrument="DevLabs Weatherstation",
+        serial_number=station,
     )
-
-    # Combine date and time into a single datetime column
-    df["Datetime"] = pd.to_datetime(
-        df["Datetime"], format="%Y-%m-%d %H:%M:%S", errors="raise"  # type: ignore
-    )
-
-    # Extract serial number from header
-    SN = str(
-        np.genfromtxt(
-            file,
-            delimiter=delimiter,
-            encoding=encoding,
-            skip_header=1,
-            max_rows=1,
-            dtype=str,
-        )[1]
-    )
-
-    # Build Environmental1D with core variables only
-    devlabs = Environmental1D(df)
-    devlabs._meta["serial_number"] = SN
-
-    return devlabs

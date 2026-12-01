@@ -29,6 +29,7 @@ from .acsm import load_simple_acsm_file
 from .aethalometer import load_aethalometer_file
 from .aps import load_aps_file
 from .cpc import load_cpc_file
+from .dev_weather import load_devlabs_file, read_devlabs_header
 from .discmini import load_discmini_file, load_discmini_raw_file
 from .dusttrak import load_dusttrak_file
 from .elpi import load_elpi_file
@@ -66,6 +67,7 @@ INSTRUMENT_LOADERS: dict[str, Callable] = {
     "APS": load_aps_file,
     "Tiger": load_tiger_file,
     "ACSM": load_simple_acsm_file,
+    "DevLabs": load_devlabs_file,
 }
 
 #: Back-compat alias for the GUI (which historically called this ``LOADERS``).
@@ -348,6 +350,15 @@ def is_FMPS_file(path: str | Path) -> bool:
     return has_dtype and has_bins and has_time
 
 
+def is_DevLabs_file(path: str | Path) -> bool:
+    """Detect a DevLabs weather-station export (``Timestamp;Entity Name;<x>``).
+
+    Loading one such file loads every export of the same station in its
+    folder (see :func:`~aerosoltools.loaders.dev_weather.load_devlabs_file`).
+    """
+    return read_devlabs_header(path) is not None
+
+
 def is_Fourtec_file(path: str | Path) -> bool:
     """Detect Fourtec text/CSV exports.
 
@@ -496,6 +507,7 @@ SNIFFERS: dict[str, Callable[[str | Path], bool]] = {
     "Fourtec": is_Fourtec_file,
     "OPC-N3": is_OPCN3_file,
     "Ranger": is_Ranger_file,
+    "DevLabs": is_DevLabs_file,
     "CPC": is_CPC_file,
 }
 
