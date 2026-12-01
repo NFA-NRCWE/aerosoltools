@@ -72,6 +72,12 @@ class PMBandsTab(_PlotTab):
         self.activity.currentIndexChanged.connect(self.refresh)
         self.controls.addWidget(QtWidgets.QLabel("Activity:"))
         self.controls.addWidget(self.activity)
+
+        self.show_acts = QtWidgets.QCheckBox("Show activities")
+        self.show_acts.setChecked(True)
+        self.show_acts.setToolTip("Shade the activity periods behind the bands.")
+        self.show_acts.stateChanged.connect(self.refresh)
+        self.controls.addWidget(self.show_acts)
         self.controls.addStretch(1)
         self.controls.addWidget(self.save_btn)
 
@@ -177,6 +183,13 @@ class PMBandsTab(_PlotTab):
         ax.xaxis.set_major_formatter(
             mdates.ConciseDateFormatter(mdates.AutoDateLocator())
         )
+        if self.show_acts.isChecked():
+            helpers.shade_activities(
+                ax, self.obj, colors=self.main.project.activity_colors, legend=False
+            )
+            # After the bands, so LegendMeans (which rewrites entries by
+            # index) still finds the bands first.
+            legend += helpers.activity_legend_handles(ax)
         if legend:
             handles, texts = zip(*legend)
             ax.legend(handles, texts, loc="upper right")

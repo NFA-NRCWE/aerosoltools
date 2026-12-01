@@ -99,6 +99,12 @@ class DepositionTab(_PlotTab):
         self.activity.currentIndexChanged.connect(self.refresh)
         self.controls.addWidget(QtWidgets.QLabel("Activity:"))
         self.controls.addWidget(self.activity)
+
+        self.show_acts = QtWidgets.QCheckBox("Show activities")
+        self.show_acts.setChecked(True)
+        self.show_acts.setToolTip("Shade the activity periods behind the curves.")
+        self.show_acts.stateChanged.connect(self.refresh)
+        self.controls.addWidget(self.show_acts)
         self.controls.addStretch(1)
         self.controls.addWidget(self.save_btn)
 
@@ -173,7 +179,17 @@ class DepositionTab(_PlotTab):
         ax.xaxis.set_major_formatter(
             mdates.ConciseDateFormatter(mdates.AutoDateLocator())
         )
-        ax.legend(loc="upper right")
+        handles, labels = ax.get_legend_handles_labels()
+        if self.show_acts.isChecked():
+            helpers.shade_activities(
+                ax, self.obj, colors=self.main.project.activity_colors, legend=False
+            )
+            # After the curves, so LegendMeans (which rewrites entries by
+            # index) still finds the curves first.
+            for handle, label in helpers.activity_legend_handles(ax):
+                handles.append(handle)
+                labels.append(label)
+        ax.legend(handles, labels, loc="upper right")
         self._legend_means = means  # Matplotlib keeps the callback weakly
         means.attach()
 

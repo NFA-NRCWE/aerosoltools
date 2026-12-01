@@ -330,7 +330,11 @@ def user_activities(obj: Aerosol1D) -> List[str]:
 
 
 def shade_activities(
-    ax, obj: Aerosol1D, include_all_data: bool = False, colors: dict | None = None
+    ax,
+    obj: Aerosol1D,
+    include_all_data: bool = False,
+    colors: dict | None = None,
+    legend: bool = True,
 ) -> None:
     """Shade each activity period on ``ax`` as a translucent vertical span.
 
@@ -345,6 +349,10 @@ def shade_activities(
     data (e.g. a task shared with a longer recording). Shading only where the
     data actually exists keeps the plot's x-limits on the data instead of
     stretching the view out to reach a span with no samples under it.
+
+    Pass ``legend=False`` when the caller builds the legend itself (e.g. the
+    PM bands / Deposition panes, whose legend means are updated by entry
+    index); the spans keep their activity names as labels for that.
     """
     periods = getattr(obj, "_activity_periods", {})
     periods = _clamp_periods_to_data(periods, obj)
@@ -356,9 +364,25 @@ def shade_activities(
         periods,
         selected,
         zorder=1,
+        legend=legend,
         legend_kw={"loc": "upper right", "fontsize": 8},
         colors=colors,
     )
+
+
+def activity_legend_handles(ax) -> list:
+    """(handle, label) pairs of the activity spans drawn on ``ax``.
+
+    The spans come from :func:`shade_activities`; each activity's first span
+    carries its name as label, the rest are unlabelled. Meant for panes whose
+    only labelled patches are those spans (data drawn as lines/fills).
+    """
+    out = []
+    for patch in ax.patches:
+        label = patch.get_label()
+        if label and not label.startswith("_"):
+            out.append((patch, label))
+    return out
 
 
 def _clamp_periods_to_data(periods: dict, obj: Aerosol1D) -> dict:

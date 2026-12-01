@@ -110,3 +110,23 @@ def test_reordered_legend_still_follows_the_zoom(win):
     texts, _title = _texts(tab.ax)
     means = tab._legend_means
     assert texts == [means.label(i, W0, W1) for i in range(len(texts))]
+
+
+@pytest.mark.parametrize("cls_name", ["pm", "dep"])
+def test_show_activities_shades_and_keeps_the_means(win, cls_name):
+    win.project.add_activity("Sanding", W0, W1)
+    tab = _tab(win, cls_name)
+    labels, _ = _texts(tab.ax)
+    assert labels[-1] == "Sanding"  # listed after the curves
+    assert all("(mean " in t for t in labels[:-1])
+
+    _zoom(tab.ax)
+    zoomed, title = _texts(tab.ax)
+    assert title == "Means for 08:45–09:35"
+    assert zoomed[0] == tab._legend_means.label(0, W0, W1)
+    assert zoomed[-1] == "Sanding"
+
+    tab.show_acts.setChecked(False)
+    labels, _ = _texts(tab.ax)
+    assert "Sanding" not in labels
+    assert not tab.ax.patches
