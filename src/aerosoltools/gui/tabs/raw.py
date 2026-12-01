@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 
+import pandas as pd
+
 from ..logic import helpers
 from ..qt import QtWidgets
 from ..view.models import PandasTableModel
-from ._base import _export_table, _tune_table
+from ._base import _copy_button, _copy_table, _export_table, _tune_table
 
 
 class RawDataTab(QtWidgets.QWidget):
@@ -44,6 +46,11 @@ class RawDataTab(QtWidgets.QWidget):
         )
         self.export_btn.clicked.connect(self._export)
         bar.addWidget(self.export_btn)
+        self.copy_btn = _copy_button(
+            "Copy the displayed table (with timestamps) to paste into Excel."
+        )
+        self.copy_btn.clicked.connect(self._copy)
+        bar.addWidget(self.copy_btn)
         layout.addLayout(bar)
 
         self.model = PandasTableModel()
@@ -96,6 +103,19 @@ class RawDataTab(QtWidgets.QWidget):
         """Save the displayed table (keeping timestamps) to a file."""
         if self.obj is None:
             return
+        df, stem = self._export_frame()
+        # Keep the timestamp index for raw data exports.
+        _export_table(self, df, stem, with_index=True)
+
+    def _copy(self) -> None:
+        """Copy the displayed table (keeping timestamps) to the clipboard."""
+        if self.obj is None:
+            return
+        df, _ = self._export_frame()
+        _copy_table(self, df, with_index=True)
+
+    def _export_frame(self) -> tuple[pd.DataFrame, str]:
+        """The table to export or copy, and its suggested file-name stem."""
         which = "extra" if self.source.currentText() == "Extra data" else "data"
         if which == "extra":
             df = self.obj.extra_data
@@ -109,5 +129,4 @@ class RawDataTab(QtWidgets.QWidget):
             df = obj.data
             which = disp if helpers.is_2d(self.obj) else "data"
         base = os.path.splitext(os.path.basename(self.main.source_path or "data"))[0]
-        # Keep the timestamp index for raw data exports.
-        _export_table(self, df, f"{base}_{which}", with_index=True)
+        return df, f"{base}_{which}"

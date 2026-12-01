@@ -32,7 +32,7 @@ from ..view.exposure_limit_picker import (
 from ..view.metric_picker import MetricPickerDialog, default_keys, metric_catalog
 from ..view.models import PandasTableModel
 from ..view.numbers import parse_number
-from ._base import _export_table, _tune_table
+from ._base import _copy_button, _copy_table, _export_table, _tune_table
 
 
 class SummaryTab(QtWidgets.QWidget):
@@ -119,6 +119,9 @@ class SummaryTab(QtWidgets.QWidget):
         self.export_btn.setToolTip("Save the combined table to an .xlsx or .csv file.")
         self.export_btn.clicked.connect(self._export)
         bar.addWidget(self.export_btn)
+        self.copy_btn = _copy_button("Copy the combined table to paste into Excel.")
+        self.copy_btn.clicked.connect(self._copy)
+        bar.addWidget(self.copy_btn)
         right.addLayout(bar)
 
         # Second row (activity-only): which per-activity statistics to report.
@@ -1037,3 +1040,7 @@ class SummaryTab(QtWidgets.QWidget):
             "exposure" if self.kind.currentText() == "Exposure summary" else "activity"
         )
         _export_table(self, df, f"{kind}_summary", with_index=False)
+
+    def _copy(self) -> None:
+        """Copy the combined table to the clipboard."""
+        _copy_table(self, self.model.dataframe, with_index=False)

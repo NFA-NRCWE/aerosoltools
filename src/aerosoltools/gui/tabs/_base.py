@@ -60,6 +60,55 @@ def _export_table(
     QtWidgets.QMessageBox.information(parent, "Exported", f"Table saved to:\n{path}")
 
 
+def _table_clipboard_text(df: pd.DataFrame, with_index: bool, decimal: str) -> str:
+    """Tab-separated text of ``df`` for pasting into Excel.
+
+    Args:
+        df: The table to copy.
+        with_index: Whether to include the index (e.g. timestamps).
+        decimal: Decimal separator to write numbers with.
+
+    Returns:
+        str: Header row plus one line per row, tab-separated.
+    """
+    return df.to_csv(sep="\t", index=with_index, decimal=decimal, lineterminator="\n")
+
+
+def _copy_table(parent, df: pd.DataFrame, with_index: bool) -> None:
+    """Put a DataFrame on the clipboard as a table that pastes into Excel.
+
+    Numbers use the system's decimal separator (not the GUI's forced decimal
+    point, #44), so Excel reads them as numbers in e.g. a Danish locale.
+
+    Args:
+        parent: Widget whose window's status bar shows the confirmation.
+        df: The table to copy.
+        with_index: Whether to include the index (e.g. timestamps).
+    """
+    if df is None or df.empty:
+        QtWidgets.QMessageBox.information(
+            parent, "Nothing to copy", "The table is empty."
+        )
+        return
+    decimal = QtCore.QLocale.system().decimalPoint()
+    text = _table_clipboard_text(df, with_index, decimal)
+    QtWidgets.QApplication.clipboard().setText(text)
+    window = parent.window()
+    if isinstance(window, QtWidgets.QMainWindow):
+        rows, cols = df.shape
+        window.statusBar().showMessage(
+            f"Copied the table ({rows} rows × {cols} columns) to the clipboard.",
+            5000,
+        )
+
+
+def _copy_button(tooltip: str) -> "QtWidgets.QPushButton":
+    """A "Copy to clipboard" button to sit next to a table's export button."""
+    btn = QtWidgets.QPushButton("Copy to clipboard")
+    btn.setToolTip(tooltip)
+    return btn
+
+
 def _tune_table(view: "QtWidgets.QTableView") -> None:
     """Size table columns to fit header + content so labels never clip.
 

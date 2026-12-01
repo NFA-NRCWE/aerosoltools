@@ -33,7 +33,7 @@ from ..logic import helpers
 from ..qt import QtCore, QtWidgets
 from ..view.numbers import parse_number
 from . import _autoscale
-from ._base import _export_table, _PlotTab
+from ._base import _copy_button, _copy_table, _export_table, _PlotTab
 
 #: Fraction metrics that need a cut-off diameter alongside the kind.
 _FRACTION_KINDS = ("PM", "PN", "PS", "PV")
@@ -502,6 +502,11 @@ class DecayTab(_PlotTab):
         self.export_btn.setToolTip("Export the fitted-parameter table to Excel / CSV.")
         self.export_btn.clicked.connect(self._export_table)
         head.addWidget(self.export_btn)
+        self.copy_btn = _copy_button(
+            "Copy the fitted-parameter table to paste into Excel."
+        )
+        self.copy_btn.clicked.connect(self._copy_table)
+        head.addWidget(self.copy_btn)
         v.addLayout(head)
         self.table = QtWidgets.QTableWidget(0, 0)
         self.table.verticalHeader().setVisible(False)
@@ -1951,6 +1956,10 @@ class DecayTab(_PlotTab):
         """Export the fitted-parameter table to Excel / CSV."""
         df = self._results_dataframe()
         _export_table(self, df, self._export_stem(), with_index=False)
+
+    def _copy_table(self) -> None:
+        """Copy the fitted-parameter table to the clipboard."""
+        _copy_table(self, self._results_dataframe(), with_index=False)
 
     def current_time_xlim(self):
         """Time-axis limits as date numbers, or None."""
