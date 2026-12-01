@@ -166,7 +166,6 @@ from .discmini import DiSCmini
 from .dusttrak import DustTrak
 from .elpi import ELPI
 from .environmental import Environmental1D
-from .ranger import Ranger
 from .exposure_limits import ExposureLimit, ExposureLimitList, load_exposure_limits
 from .gas1d import Gas1D
 from .intercomparison import (
@@ -207,6 +206,7 @@ from .loaders import (
     load_tiger_file,
 )
 from .partector import Partector
+from .ranger import Ranger
 
 __all__ = [
     # Particle classes

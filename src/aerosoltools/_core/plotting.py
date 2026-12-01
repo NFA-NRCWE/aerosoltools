@@ -135,9 +135,9 @@ class Plot1DMixin:
 
         # Plot the selected data column against time.
         if parameter in self._data:
-            ax.plot(self.time, self.data[parameter], linestyle="-",zorder=3)
+            ax.plot(self.time, self.data[parameter], linestyle="-", zorder=3)
         elif parameter in self._extra_data:
-            ax.plot(self.time, self.extra_data[parameter], linestyle="-",zorder=3)
+            ax.plot(self.time, self.extra_data[parameter], linestyle="-", zorder=3)
         else:
             raise KeyError(f"Parameter '{parameter}' not found in data or extra_data")
 

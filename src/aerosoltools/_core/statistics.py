@@ -477,6 +477,10 @@ class SummaryMixin(_Host):
                 created with a header. Supported extensions are ".csv",
                 ".xls", ".xlsx".
 
+            sheet_name (str | None): Excel sheet to write the table to; an
+                existing sheet of that name is replaced and other sheets are
+                kept. Default ``"<instrument> summary"``. Ignored for CSV.
+
             activities (Sequence[str] | None): Activities to summarize.
                 If None (default), all defined activities in
                 :attr:`activities` are summarized (for example "All data",
@@ -866,7 +870,6 @@ class SummaryMixin(_Host):
                 )
 
             print(f"\nActivity summary appended to: {filename}")
-
 
         # --- pretty terminal print (transposed) --------------------------------
         if not result.empty:

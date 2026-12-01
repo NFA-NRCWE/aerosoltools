@@ -416,11 +416,11 @@ def _parse_standard_datetime(
     fmps_date = np.genfromtxt(
         file, delimiter=delimiter, encoding=encoding, max_rows=1, dtype=str
     )
-    if len(fmps_date)==2:
-        fmps_date=fmps_date[1].split(",")[1:]
-    elif len(fmps_date)==4:
-        fmps_date=fmps_date[2:]
-        
+    if len(fmps_date) == 2:
+        fmps_date = fmps_date[1].split(",")[1:]
+    elif len(fmps_date) == 4:
+        fmps_date = fmps_date[2:]
+
     month_map = {
         k: v
         for v, k in enumerate(

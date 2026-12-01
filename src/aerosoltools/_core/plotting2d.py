@@ -337,7 +337,7 @@ class Plot2DMixin:
             new_fig_created = True
         else:
             fig = ax.figure
-            
+
         # Highlight activities (shared helper; "All data" excluded unless asked).
         if mark_activities and hasattr(self, "_activity_periods"):
             selected = _shading.resolve_activities(
@@ -377,7 +377,7 @@ class Plot2DMixin:
                         alpha=0.75,
                         color=colors[i],
                         label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                        zorder=3
+                        zorder=3,
                     )
                 else:
                     pm_1 = f"P{dtype[-1]}{PM_values[i-1]}"
@@ -391,7 +391,7 @@ class Plot2DMixin:
                             alpha=0.75,
                             color=colors[i],
                             label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                            zorder=3
+                            zorder=3,
                         )
                     else:
                         band = PM_data[pm] - PM_data[pm_1]
@@ -404,7 +404,7 @@ class Plot2DMixin:
                             alpha=0.75,
                             color=colors[i],
                             label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                            zorder=3
+                            zorder=3,
                         )
 
             ax2.yaxis.set_major_formatter(mtick.PercentFormatter(1.0))
@@ -425,7 +425,7 @@ class Plot2DMixin:
                         alpha=1,
                         color=colors[i],
                         label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                        zorder=3
+                        zorder=3,
                     )
                 else:
                     pm_1 = f"P{dtype[-1]}{PM_values[i-1]}"
@@ -437,7 +437,7 @@ class Plot2DMixin:
                             PM_data[pm],
                             color=colors[i],
                             label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                            zorder=3
+                            zorder=3,
                         )
                     else:
                         band = PM_data[pm] - PM_data[pm_1]
@@ -448,7 +448,7 @@ class Plot2DMixin:
                             PM_data[pm],
                             color=colors[i],
                             label=f"{pm}: {avg:.2f}±{sd:.2f}",
-                            zorder=3
+                            zorder=3,
                         )
             ax.legend(
                 loc="best",

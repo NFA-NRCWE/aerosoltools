@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from typing import Callable
 
+import matplotlib.image as mpimg
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-import matplotlib.image as mpimg
 from numpy.typing import NDArray
 from scipy.optimize import curve_fit
 from scipy.stats import norm, theilslopes
@@ -814,15 +814,17 @@ def wind_rose(
         inplace=False,
     )
 
-    #Mark activities and ensure shared list
+    # Mark activities and ensure shared list
     if activity is None:
         activity = "All data"
     elif activity in wind.activities:
         if activity in data.activities:
-            if wind.activity_periods[activity]==data.activity_periods[activity]:
+            if wind.activity_periods[activity] == data.activity_periods[activity]:
                 pass
             else:
-                raise ValueError(f"{activity} is defined differently between weather station and data")
+                raise ValueError(
+                    f"{activity} is defined differently between weather station and data"
+                )
         else:
             data.mark_activities(wind.activity_periods)
     elif activity in data.activities:
@@ -966,16 +968,24 @@ def wind_rose(
     return fig, ax
 
 
+def _axes_bound_image(image: str, scalar: list | None = None):
+    """Figure with a map image under a transparent polar axes (wind_rose_inv).
 
-def _axes_bound_image(        
-              image: str,
-              scalar: list | None = None):
+    Args:
+        image (str): Path to the map image, centred on the measuring point.
+        scalar (list | None): ``[image_scale, x_offset, y_offset]``: the image
+            spans ``±3000 m × image_scale`` and is shifted by the offsets (m).
+            ``None`` means ``[1, 0, 0]``.
+
+    Returns:
+        tuple[Figure, PolarAxes]: The figure and the polar axes to draw on.
+    """
     map_img = mpimg.imread(image)
     fig = plt.figure(figsize=(9, 9))
-    
+
     # Position shared by map and polar axes
     pos = [0.00, 0.00, 0.8, 0.8]
-    
+
     # ax_map = fig.add_axes(pos)
     # ax_wind = fig.add_axes(pos, projection="polar")
     # ------------------------------------------------------------------
@@ -985,55 +995,57 @@ def _axes_bound_image(
 
     map_radius = 3000
     if scalar is None:
-        scalar = [1,0,0]
- 
+        scalar = [1, 0, 0]
+
     image_scale, x_offset, y_offset = scalar
 
     r = map_radius * image_scale
-    
+
     ax_map.imshow(
         map_img,
         extent=[
             -r + x_offset,
-             r + x_offset,
+            r + x_offset,
             -r + y_offset,
-             r + y_offset,
-        ]
+            r + y_offset,
+        ],
     )
     ax_map.set_xlim(-map_radius, map_radius)
     ax_map.set_ylim(-map_radius, map_radius)
     ax_map.set_aspect("equal")
     ax_map.axis("off")
-    
+
     # ------------------------------------------------------------------
     # Transparent polar axis on top
     # ------------------------------------------------------------------
-    
+
     ax_wind = fig.add_axes(
         pos,
         projection="polar",
     )
-    
+
     ax_wind.set_facecolor("none")
-    return fig,ax_wind
+    return fig, ax_wind
 
-def wind_rose_inv(X,Y,
-              parameter: str ='Total_conc',
-              dist_log=False,
-              wind_resolution : tuple = (8,15),
 
-              start_time: pd.Timestamp | str | None = None,
-              end_time: pd.Timestamp | str | None = None,
-              rebin_freq: str | None = '1min',
-              rebin_method: str = "mean",
-              activity: str | None = None,
-              min_observations: int =3,
-              travel_time=300,
-              ax_in=None,
-              img: str | None = None,
-              img_scalar: list | None = None,
-              distance: float | int | None = None
-              ):
+def wind_rose_inv(
+    X,
+    Y,
+    parameter: str = "Total_conc",
+    dist_log=False,
+    wind_resolution: tuple = (8, 15),
+    start_time: pd.Timestamp | str | None = None,
+    end_time: pd.Timestamp | str | None = None,
+    rebin_freq: str | None = "1min",
+    rebin_method: str = "mean",
+    activity: str | None = None,
+    min_observations: int = 3,
+    travel_time=300,
+    ax_in=None,
+    img: str | None = None,
+    img_scalar: list | None = None,
+    distance: float | int | None = None,
+):
     """
     Function to generate a heat-map of an inverse wind-rose depiction of data.
     The functions combines the simultatious data of wind speed and wind direction
@@ -1112,18 +1124,15 @@ def wind_rose_inv(X,Y,
     # ------------------------------------------------------------------
     # Construct dataframe and remove invalid observations
     # ------------------------------------------------------------------
-    
-    # Always return a top-level Figure 
-    alpha=1
-    if isinstance(img,str):
-        fig,ax = _axes_bound_image(img,img_scalar)
+
+    # Always return a top-level Figure
+    alpha = 1
+    if isinstance(img, str):
+        fig, ax = _axes_bound_image(img, img_scalar)
         alpha = 0.7
-        dist_log=False
+        dist_log = False
     elif ax_in is None:
-        fig, ax = plt.subplots(
-            figsize=(8, 8),
-            subplot_kw={"projection": "polar"}
-        )
+        fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
         ax.grid(True)
@@ -1139,36 +1148,40 @@ def wind_rose_inv(X,Y,
                 projection="polar",
             )
 
-    wind=X.timerebin(
+    wind = X.timerebin(
         freq=rebin_freq,
         start=start_time,
         end=end_time,
         method=rebin_method,
-        inplace = False)
-    
-    data=Y.timerebin(
+        inplace=False,
+    )
+
+    data = Y.timerebin(
         freq=rebin_freq,
         start=start_time,
         end=end_time,
         method=rebin_method,
-        inplace = False)
-    
-    #Mark activities and ensure shared list
+        inplace=False,
+    )
+
+    # Mark activities and ensure shared list
     if activity is None:
         activity = "All data"
     elif activity in wind.activities:
         if activity in data.activities:
-            if wind.activity_periods[activity]==data.activity_periods[activity]:
+            if wind.activity_periods[activity] == data.activity_periods[activity]:
                 pass
             else:
-                raise ValueError(f"{activity} is defined differently between weather station and data")
+                raise ValueError(
+                    f"{activity} is defined differently between weather station and data"
+                )
         else:
             data.mark_activities(wind.activity_periods)
     elif activity in data.activities:
         wind.mark_activities(data.activity_periods)
     else:
         raise ValueError(f"The chosen activity: {activity} is not in either dataset")
-        
+
     # Validate wind data
     if "W_direction" in wind.data.columns:
         df = {"w_dir": wind.get_activity_data(activity)["W_direction"]}
@@ -1181,39 +1194,42 @@ def wind_rose_inv(X,Y,
         raise ValueError("The chosen data does not contain data on wind-direction")
 
     wind_activity = wind.get_activity_data(activity)
-        
+
     if parameter in data.data.columns:
         parameter_data = data.get_activity_data(activity)[parameter]
     elif parameter in data.extra_data.columns:
         parameter_data = data.get_activity_extra_data(activity)[parameter]
     else:
         raise ValueError(f"{parameter} is not present in the chosen dataset")
-        
+
     # Build aligned dataframe
-    df = pd.DataFrame({
-        "w_dir": wind_activity["W_direction"],
-        "w_dist": travel_time * wind_activity["W_speed"],
-        "data": parameter_data,
-    })
-    
-    df = ( df.replace([np.inf, -np.inf], np.nan)
-          .dropna(subset=["w_dir", "w_dist", "data"]) )
-    
+    df = pd.DataFrame(
+        {
+            "w_dir": wind_activity["W_direction"],
+            "w_dist": travel_time * wind_activity["W_speed"],
+            "data": parameter_data,
+        }
+    )
+
+    df = df.replace([np.inf, -np.inf], np.nan).dropna(
+        subset=["w_dir", "w_dist", "data"]
+    )
+
     if df.empty:
         raise ValueError("No valid wind/concentration observations remain.")
-    
+
     n_dir_bins, n_dist_bins = wind_resolution
-    
+
     # Generate wind direction bins
     dir_width = 360.0 / n_dir_bins
     dir_shift = dir_width / 2
-    
-    wd = (df["w_dir"] +180) % 360
+
+    wd = (df["w_dir"] + 180) % 360
     wd_shifted = (wd + dir_shift) % 360
     dir_edges = np.linspace(0, 360, n_dir_bins + 1)
-    
-    df["dir_bin"] = pd.cut( wd_shifted, bins=dir_edges, right=False, labels=False )
-    
+
+    df["dir_bin"] = pd.cut(wd_shifted, bins=dir_edges, right=False, labels=False)
+
     # Generate wind dist bins
     if dist_log:
         positive_dist = df.loc[df["w_dist"] > 0, "w_dist"]
@@ -1223,32 +1239,32 @@ def wind_rose_inv(X,Y,
             )
         dist_min = positive_dist.min()
         dist_max = positive_dist.max()
-        dist_edges = np.geomspace( dist_min, dist_max * (1 + 1e-10), n_dist_bins + 1 )
+        dist_edges = np.geomspace(dist_min, dist_max * (1 + 1e-10), n_dist_bins + 1)
     else:
         dist_min = max(0, df["w_dist"].min())
         dist_max = df["w_dist"].max()
-        dist_edges = np.linspace( dist_min, dist_max * (1 + 1e-10), n_dist_bins + 1  )
-        
-    df["dist_bin"] = pd.cut( df["w_dist"], bins=dist_edges, right=False, labels=False )
-    
-    # Aggregate grid    
-    df_grid = df.dropna( subset=["dir_bin", "dist_bin"] ).copy()
-    
-    df_grid[["dir_bin", "dist_bin"]] = ( df_grid[["dir_bin", "dist_bin"]].astype(int) )
-    
-    grouped = df_grid.groupby( ["dist_bin", "dir_bin"] )["data"]
-    
+        dist_edges = np.linspace(dist_min, dist_max * (1 + 1e-10), n_dist_bins + 1)
+
+    df["dist_bin"] = pd.cut(df["w_dist"], bins=dist_edges, right=False, labels=False)
+
+    # Aggregate grid
+    df_grid = df.dropna(subset=["dir_bin", "dist_bin"]).copy()
+
+    df_grid[["dir_bin", "dist_bin"]] = df_grid[["dir_bin", "dist_bin"]].astype(int)
+
+    grouped = df_grid.groupby(["dist_bin", "dir_bin"])["data"]
+
     grid = grouped.mean().unstack()
     counts = grouped.count().unstack()
-    
+
     full_index = range(n_dist_bins)
     full_columns = range(n_dir_bins)
-    
+
     grid = grid.reindex(
         index=full_index,
         columns=full_columns,
     )
-    
+
     counts = counts.reindex(
         index=full_index,
         columns=full_columns,
@@ -1259,48 +1275,43 @@ def wind_rose_inv(X,Y,
     grid = grid.where(counts >= min_observations)
 
     # Plot
-    plot_dir_edges = np.deg2rad( np.linspace(
-            -dir_shift, 360 - dir_shift, n_dir_bins + 1     )  )
-    
-    Theta, R = np.meshgrid( plot_dir_edges, dist_edges )
-    
-    C = np.ma.masked_invalid( grid.to_numpy(dtype=float) )
-    
-    pcm = ax.pcolormesh( Theta, R, C, shading="flat", cmap="viridis", alpha=alpha )
-    
+    plot_dir_edges = np.deg2rad(
+        np.linspace(-dir_shift, 360 - dir_shift, n_dir_bins + 1)
+    )
+
+    Theta, R = np.meshgrid(plot_dir_edges, dist_edges)
+
+    C = np.ma.masked_invalid(grid.to_numpy(dtype=float))
+
+    pcm = ax.pcolormesh(Theta, R, C, shading="flat", cmap="viridis", alpha=alpha)
+
     # Meteorological orientation
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
-    
-    ax.set_xticks( np.deg2rad(np.arange(0, 360, 45))  )
-    ax.set_xticklabels([ "N", "NE", "E", "SE","S", "SW", "W", "NW"])
-    
+
+    ax.set_xticks(np.deg2rad(np.arange(0, 360, 45)))
+    ax.set_xticklabels(["N", "NE", "E", "SE", "S", "SW", "W", "NW"])
+
     # Radial scale
     if dist_log:
         ax.set_rscale("log")
         ax.set_rlim(dist_edges[0], dist_edges[-1])
-    elif distance is None:  
+    elif distance is None:
         ax.set_rlim(0, dist_edges[-1])
     else:
         ax.set_rlim(0, distance)
-    #Addition of unit and dtype to the color scale
-    if isinstance(data._meta["unit"], dict):
-        fig.colorbar(
-            pcm,
-            ax=ax,
-            label=f"{data._meta['dtype'][parameter]} ({data._meta['unit'][parameter]})",
-        )
-    else:
-        fig.colorbar(pcm, ax=ax, label=f"{data._meta['dtype']} ({data._meta['unit']})")
-        
-    #Finishing touches for the 
-    ax.set_title(f"{data._meta['instrument']} \n{parameter}",loc='left')
+    # Colour-scale label: the parameter's own name and unit (as in wind_rose).
+    fig.colorbar(pcm, ax=ax, label=channel_label(data, parameter))
+
+    # Finishing touches for the
+    ax.set_title(f"{data._meta['instrument']} \n{parameter}", loc="left")
     ax.text(
-        0.975, 1.07,
+        0.975,
+        1.07,
         f"Source {travel_time}s ago (m)",
         transform=ax.transAxes,
         ha="right",
         va="top",
-        fontsize=16
+        fontsize=16,
     )
-    return fig,ax
+    return fig, ax
