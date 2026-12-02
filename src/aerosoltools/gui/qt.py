@@ -22,10 +22,40 @@ from matplotlib.backends.backend_qtagg import (  # noqa: E402
     FigureCanvasQTAgg as FigureCanvas,
 )
 from matplotlib.backends.backend_qtagg import (  # noqa: E402
-    NavigationToolbar2QT as NavigationToolbar,
+    NavigationToolbar2QT,
 )
 from matplotlib.figure import Figure  # noqa: E402
 from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+
+def _without_save(items):
+    """Matplotlib's tool items minus "Save" (and the separator before it)."""
+    kept = [item for item in items if item[0] != "Save"]
+    while kept and kept[-1][0] is None:
+        kept.pop()
+    return kept
+
+
+class NavigationToolbar(NavigationToolbar2QT):
+    """Matplotlib's Qt toolbar without its own Save button.
+
+    Plots are saved through each pane's "Save plot…" button, whose preview
+    offers the light and dark export styles; the toolbar's Save wrote the
+    on-screen figure as is, bypassing that.
+    """
+
+    toolitems = _without_save(NavigationToolbar2QT.toolitems)
+
+    def save_figure(self, *args):
+        """Matplotlib's save key ("s") opens the pane's "Save plot…" preview."""
+        pane = self.parentWidget()
+        while pane is not None:  # the pane may hold the toolbar in a splitter
+            save = getattr(pane, "save_figure", None)
+            if callable(save):
+                save()
+                return
+            pane = pane.parentWidget()
+
 
 __all__ = [
     "QtCore",
