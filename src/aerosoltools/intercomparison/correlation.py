@@ -720,6 +720,8 @@ def wind_rose(
     rebin_method: str = "mean",
     activity: str | None = None,
     min_observations: int = 3,
+    img: str | None = None,
+    img_scalar: list | None = None,
 ):
     """Plot a polar heat map of one parameter against wind speed and direction.
 
@@ -779,6 +781,19 @@ def wind_rose(
             is drawn. Cells below the threshold are left blank rather than
             shown as a mean of one or two points. Raise it when ``rebin_freq``
             is short and the grid is fine. Default is 3.
+        img (str | None, optional):
+            Path to a map image (e.g. an aerial photo) to draw the rose over,
+            centred on the measuring point with north up. The cells are then
+            drawn semi-transparent (alpha 0.7) and ``ax_in`` is ignored: a new
+            figure is made with the map under a transparent polar axes.
+            Default is None (no image).
+        img_scalar (list | None, optional):
+            ``[image_scale, x_offset, y_offset]`` placing the image. At scale
+            1 the image spans the rose's circle (edge to edge = the outer
+            ring); 2 makes it twice as large, so the rose covers its central
+            half. The offsets shift the image, in units where the rose's
+            radius is 3000 (e.g. ``[1, 300, 0]`` moves it a tenth of the
+            radius to the right). Default ``[1, 0, 0]``.
 
     Returns:
         tuple[Figure, Axes]:
@@ -814,7 +829,11 @@ def wind_rose(
     # ------------------------------------------------------------------
 
     # Always return a top-level Figure
-    if ax_in is None:
+    alpha = 1.0
+    if isinstance(img, str):
+        fig, ax = _axes_bound_image(img, img_scalar)
+        alpha = 0.7  # let the map show through the cells
+    elif ax_in is None:
         fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={"projection": "polar"})
         plt.xticks(fontsize=15)
         plt.yticks(fontsize=15)
@@ -939,6 +958,7 @@ def wind_rose(
         C,
         shading="flat",
         cmap="viridis",
+        alpha=alpha,
     )
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
@@ -971,7 +991,7 @@ def wind_rose(
     # per-column dtype/unit dicts raised for a column they do not list (and for
     # a dtype of None), and the scalar form labelled any column by the primary
     # series' dtype.
-    fig.colorbar(pcm, ax=ax, label=channel_label(data, parameter))
+    _rose_colorbar(fig, ax, pcm, channel_label(data, parameter))
     # Finishing touches for the
     ax.set_title(f"{data._meta['instrument']} \n{parameter}", loc="left")
     ax.text(
@@ -984,6 +1004,14 @@ def wind_rose(
         fontsize=14,
     )
     return fig, ax
+
+
+def _rose_colorbar(fig, ax, pcm, label: str):
+    """Colour bar of a wind rose: beside the axes, or in a map figure's slot."""
+    cax = getattr(ax, "_rose_cax", None)
+    if cax is not None:
+        return fig.colorbar(pcm, cax=cax, label=label)
+    return fig.colorbar(pcm, ax=ax, label=label)
 
 
 def _axes_bound_image(image: str, scalar: list | None = None):
@@ -1002,7 +1030,9 @@ def _axes_bound_image(image: str, scalar: list | None = None):
     fig = plt.figure(figsize=(9, 9))
 
     # Position shared by map and polar axes
-    pos = [0.00, 0.00, 0.8, 0.8]
+    # Map and rose share one square; the colour bar gets its own axes to the
+    # right, so adding it never shrinks the rose off the map's centre.
+    pos = [0.05, 0.05, 0.75, 0.75]
 
     # ax_map = fig.add_axes(pos)
     # ax_wind = fig.add_axes(pos, projection="polar")
@@ -1043,6 +1073,7 @@ def _axes_bound_image(image: str, scalar: list | None = None):
     )
 
     ax_wind.set_facecolor("none")
+    ax_wind._rose_cax = fig.add_axes([0.85, 0.05, 0.03, 0.75])
     return fig, ax_wind
 
 
@@ -1064,80 +1095,77 @@ def wind_rose_inv(
     img_scalar: list | None = None,
     distance: float | int | None = None,
 ):
-    """
-    Function to generate a heat-map of an inverse wind-rose depiction of data.
-    The functions combines the simultatious data of wind speed and wind direction
-    from an environmental class and combines it with a data set to recreate the
-    average parameter of a source a defined number of seconds ago.
-    This function also allows for combination with a picture, that is intended to
-    be used to plot the heat-map inverse wind-rose ontop of an actual map.
+    """Plot where a parameter came from: an inverse (source-distance) wind rose.
+
+    Like :func:`wind_rose`, each cell is the mean of ``parameter`` for the
+    times the wind blew from that direction, but the radius is the distance
+    the air travelled in ``travel_time`` (``travel_time`` × wind speed, in
+    metres) instead of the wind speed. A hot cell therefore marks where a
+    source that took ``travel_time`` to reach the station lies, upwind of it.
+    The rose can be drawn over a map image of the site (``img``).
 
     Args:
-       X:
-           First dataset. A :class:`Environmental1D` with data for wind speed
-           and wind direction.
-       Y:
-           Second aerosol-like object. This provides the data to be plotted
-           in the heatmap. This can also be the first data set X.
-       parameter (str, optional):
-           Name of the variable to correlate. The function first looks for
-           this column in ``Y.data`` and then in ``Y.extra_data``.
-           The default is ``\"Total_conc\"``.
-       speed_log (bool, optional):
-           Determines whether the radial axis should be displayed as with
-           windspeeds spreadout in logspace. Default is False.
+        X:
+            Dataset supplying the wind: ``W_direction`` (degrees, where the
+            wind comes from) and ``W_speed`` (m/s), typically an
+            :class:`~aerosoltools.Environmental1D` from a weather station.
+        Y:
+            Dataset supplying the quantity to colour by; may be ``X`` itself.
+        parameter (str, optional):
+            Name of the variable to average, looked up in ``Y.data`` and then
+            ``Y.extra_data``. Default is ``"Total_conc"``.
+        dist_log (bool, optional):
+            Space the distance rings geometrically instead of linearly. Not
+            used with ``img``. Default is False.
         wind_resolution (tuple, optional):
-           Provides the number of bins along each wind dimension. The default
-           (8,15) result in 8 sections around the compass with 15 sections
-           along the radial axis marking the wind speed.
-       ax_in (matplotlib.axes.Axes | None, optional):
-           Existing Matplotlib axes to draw on. If ``None``, a new figure
-           and axes are created. Default is None.
-       start_time (pandas.Timestamp | str | None, optional):
-           Inclusive start of the analysis window. If provided together with
-           ``end_time`` and the objects implement ``timecrop``, the data are
-           cropped to this period before correlation is computed. Strings are
-           parsed with :func:`pandas.to_datetime`. Default is None, meaning
-           start from first common timestamp.
-       end_time (pandas.Timestamp | str | None, optional):
-           Inclusive end of the analysis window. Same parsing rules as
-           ``start_time``.
-       rebin_freq (str | None, optional):
-           Target resampling rule for ``match=\"rebin\"`` (e.g. ``\"1min\"``).
-           If ``None``, the coarser cadence inferred from the two series is
-           chosen automatically. Default is None.
-       rebin_method (str | Callable, optional):
-           Aggregation method passed to ``timerebin`` when ``match=\"rebin\"``
-           is used (e.g. ``\"mean\"``, ``\"median\"``, or a custom function).
-           Default is ``\"mean\"``.
-       activity (str | None, optional):
-           If given, restrict the comparison to the timestamps inside this
-           activity's marked periods (absolute-time, multiple occurrences
-           supported). ``None`` (default) or ``\"All data\"`` uses the full
-           overlapping record. The viable activities must be marked in dataset X.
-       min_observations (int, optional):
-           The minimum number of datapoints going into the calculation of a
-           bin average. Depending on the rebin freq this migth remain low,
-           if freq is high. Default is 3.
-    Returns:
-        tuple[Figure, Axes]:
-            The figure and axes containing the wind-rose polar heatmap, with
-            colorbar to the right and details of parameter and instrument to
-            the top left.
+            ``(n_direction_bins, n_distance_bins)``. Default ``(8, 15)``.
+        start_time (pandas.Timestamp | str | None, optional):
+            Inclusive start of the analysis window. Default None.
+        end_time (pandas.Timestamp | str | None, optional):
+            Inclusive end of the analysis window. Default None.
+        rebin_freq (str | None, optional):
+            Common time step both datasets are averaged onto before pairing.
+            Default is ``"1min"``.
+        rebin_method (str | Callable, optional):
+            Aggregation used by ``timerebin``. Default is ``"mean"`` (the wind
+            direction is then averaged as a direction).
+        activity (str | None, optional):
+            Restrict to this activity's periods; it may be marked on either
+            dataset. ``None`` or ``"All data"`` (default) uses the whole
+            overlapping record.
+        min_observations (int, optional):
+            Minimum paired observations a cell needs to be drawn. Default 3.
+        travel_time (float, optional):
+            Seconds the air took from the source to the station; the radius
+            is this time × the wind speed. Default 300.
+        ax_in (matplotlib.axes.Axes | None, optional):
+            Existing axes to draw on (a non-polar one is replaced by a polar
+            one). Ignored with ``img``. Default None: a new figure.
+        img (str | None, optional):
+            Path to a map image (e.g. an aerial photo) to draw the rose over,
+            centred on the measuring point with north up. The cells are then
+            drawn semi-transparent (alpha 0.7) and ``ax_in`` is ignored: a new
+            figure is made with the map under a transparent polar axes.
+            Default is None (no image).
+        img_scalar (list | None, optional):
+            ``[image_scale, x_offset, y_offset]`` placing the image. At scale
+            1 the image spans the rose's circle (edge to edge = the outer
+            ring); 2 makes it twice as large, so the rose covers its central
+            half. The offsets shift the image, in units where the rose's
+            radius is 3000 (e.g. ``[1, 300, 0]`` moves it a tenth of the
+            radius to the right). Default ``[1, 0, 0]``.
+        distance (float | None, optional):
+            Outer radius shown, in metres. Default None: out to the farthest
+            cell.
 
-    Notes:
-        Detailed description:
-            ``wind_rose`` is creating a depiction of the average of a chosen
-            parameter data using a radial heat-map to associate the desired
-            parameter of interest with wind speed and direction.
-            * Extracts the requested ``parameter`` from dataset Y.
-            * Aligns the series in time using the selected timrebin
-            * Removes rows where either series is NaN or infinite.
-            * Create bins in the polar space according to the chosen resolution.
-            * Plots polar heatmap showning the average concentration/strength
-            of the chosen parameter in color along the compass directions.
-            Axis labels are automatically derived from ``X.instrument`` and
-            ``Y.instrument``.
+    Returns:
+        tuple[Figure, Axes]: The figure and the polar axes, with a colour bar
+        to the right and the instrument and parameter named top left.
+
+    Raises:
+        ValueError: If ``X`` lacks wind direction or speed, ``parameter`` is
+            not in ``Y``, the activity is unknown or differs between the two,
+            or no valid observations remain.
     """
     # ------------------------------------------------------------------
     # Construct dataframe and remove invalid observations
@@ -1307,7 +1335,7 @@ def wind_rose_inv(
     else:
         ax.set_rlim(0, distance)
     # Colour-scale label: the parameter's own name and unit (as in wind_rose).
-    fig.colorbar(pcm, ax=ax, label=channel_label(data, parameter))
+    _rose_colorbar(fig, ax, pcm, channel_label(data, parameter))
 
     # Finishing touches for the
     ax.set_title(f"{data._meta['instrument']} \n{parameter}", loc="left")
