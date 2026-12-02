@@ -44,7 +44,7 @@ def launch(path: Optional[str] = None, instrument: Optional[str] = None) -> int:
         The Qt application's exit code.
     """
     try:
-        from .qt import QtWidgets
+        from .qt import QtCore, QtWidgets
     except ImportError as exc:  # pragma: no cover - depends on environment
         raise ImportError(_MISSING_QT_MSG) from exc
 
@@ -57,6 +57,11 @@ def launch(path: Optional[str] = None, instrument: Optional[str] = None) -> int:
     apply_qt_theme(app)
     apply_mpl_theme()  # after aerosoltools import, to override its big defaults
     window = MainWindow(path=path, instrument=instrument)
+    # Reopen at the last session's size/position/panel layout (the first
+    # time: fitted to the screen, see MainWindow.fit_to_screen).
+    settings = QtCore.QSettings("NFA-NRCWE", "aerosoltools-gui")
+    window.restore_window_state(settings)
+    app.aboutToQuit.connect(lambda: window.save_window_state(settings))
     window.show()
     return app.exec_()
 

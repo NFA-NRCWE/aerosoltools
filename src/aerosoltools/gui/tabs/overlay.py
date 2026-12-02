@@ -21,6 +21,7 @@ from ..._core.metrics import _CANONICAL_METRICS as _ENV_METRICS
 from ..._core.metrics import BASIS_QUANTITY, QUANTITY_BASIS, canonical_metric_for
 from ..logic import exposure_limits, helpers
 from ..qt import QtCore, QtWidgets
+from ..view.flow import ControlsFlow
 from ..view.numbers import parse_number
 from ..view.widgets import ThresholdControls, WheelLineEdit
 from . import _autoscale
@@ -253,7 +254,7 @@ class OverlayTab(_PlotTab):
 
         # -- axis-limits row (row 2): per-axis min / max / log controls. Built
         #    here, inserted into the left column after _split_with_side.
-        self.controls2 = QtWidgets.QHBoxLayout()
+        self.controls2 = ControlsFlow()  # wraps in a narrow window
         self.axis_groups: list = []
         self.axis_labels: list = []
         self.axis_min: list = []

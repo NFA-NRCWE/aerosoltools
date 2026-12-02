@@ -21,6 +21,7 @@ import pandas as pd
 
 from ..qt import Figure, FigureCanvas, NavigationToolbar, QtCore, QtWidgets
 from ..view import theme
+from ..view.flow import ControlsFlow
 
 
 def _export_table(
@@ -127,6 +128,9 @@ def _tune_table(view: "QtWidgets.QTableView") -> None:
 class _PlotTab(QtWidgets.QWidget):
     """Base class providing an embedded Matplotlib figure + navigation toolbar."""
 
+    #: Smallest height (px) a pane's plot is given.
+    MIN_PLOT_HEIGHT = 280
+
     #: Short tag used in the suggested export file name.
     export_tag = "plot"
 
@@ -146,11 +150,15 @@ class _PlotTab(QtWidgets.QWidget):
         self.main = main
         self.figure = Figure(figsize=(8, 5), layout="constrained")
         self.canvas = FigureCanvas(self.figure)
+        # Never squeezed to a sliver: in a short window whose controls have
+        # wrapped onto several lines, the pane scrolls down to the plot.
+        self.canvas.setMinimumHeight(self.MIN_PLOT_HEIGHT)
         self.toolbar = NavigationToolbar(self.canvas, self)
         self._nrows = nrows
 
         self._layout = QtWidgets.QVBoxLayout(self)
-        self.controls = QtWidgets.QHBoxLayout()
+        # Wraps onto more lines in a narrow window (see view/flow.py).
+        self.controls = ControlsFlow()
         self._layout.addLayout(self.controls)
         self._layout.addWidget(self.toolbar)
         self._layout.addWidget(self.canvas, stretch=1)

@@ -94,7 +94,7 @@ class MainWindow(QtWidgets.QMainWindow):
         use_decimal_point()
         super().__init__()
         self.setWindowTitle("aerosoltools viewer[*]")
-        self.resize(1340, 860)
+        self.fit_to_screen()
         _icon = icon_path()
         if _icon:
             self.setWindowIcon(QtGui.QIcon(_icon))
@@ -234,6 +234,52 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.adjust_box.set_enabled(False)
 
+    # -- window size --------------------------------------------------------
+    #: Share of the screen's free area the window opens at, before the user
+    #: has resized it (later sessions restore the last size; see launch()).
+    SCREEN_SHARE = 0.9
+
+    def fit_to_screen(self) -> None:
+        """Size the window to the screen it opens on, centred.
+
+        Uses :attr:`SCREEN_SHARE` of the screen's available area (the desktop
+        minus the taskbar), so it fits any screen instead of a fixed size.
+        """
+        screen = QtWidgets.QApplication.primaryScreen()
+        if screen is None:  # pragma: no cover - no display at all
+            self.resize(1340, 860)
+            return
+        free = screen.availableGeometry()
+        width = int(free.width() * self.SCREEN_SHARE)
+        height = int(free.height() * self.SCREEN_SHARE)
+        self.resize(width, height)
+        self.move(
+            free.x() + (free.width() - width) // 2,
+            free.y() + (free.height() - height) // 2,
+        )
+
+    def restore_window_state(self, settings) -> bool:
+        """Restore the size, position and panel layout of the last session.
+
+        Args:
+            settings: A ``QSettings`` holding ``window/geometry`` and
+                ``window/state`` from :meth:`save_window_state`.
+
+        Returns:
+            bool: True if a saved geometry was restored.
+        """
+        geometry = settings.value("window/geometry")
+        state = settings.value("window/state")
+        restored = bool(geometry) and self.restoreGeometry(geometry)
+        if state:
+            self.restoreState(state)
+        return bool(restored)
+
+    def save_window_state(self, settings) -> None:
+        """Remember the size, position (maximised or not) and panel layout."""
+        settings.setValue("window/geometry", self.saveGeometry())
+        settings.setValue("window/state", self.saveState())
+
     def _build_sidebar(self) -> None:
         """Build the detachable left-hand datasets panel."""
         self.sidebar = DatasetSidebar()
@@ -274,7 +320,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # Open wide enough to show the sidebar's content fully (its buttons set
         # its natural width) plus room for the vertical scrollbar, so there is no
         # horizontal scrollbar on startup. Adapts to the runtime font size.
-        default_w = max(260, self.sidebar.sizeHint().width() + 28)
+        default_w = min(320, max(240, self.sidebar.sizeHint().width() + 28))
         self.resizeDocks([dock], [default_w], QtCore.Qt.Horizontal)
         self.datasets_dock = dock
 

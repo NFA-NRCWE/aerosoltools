@@ -15,6 +15,7 @@ import numpy as np
 from ..logic import calibration as calib
 from ..logic import helpers
 from ..qt import QtWidgets
+from ..view.flow import ControlsFlow
 from ..view.numbers import parse_number
 
 #: Metadata keys shown via the dedicated size-bin table instead of a raw dump.
@@ -146,7 +147,7 @@ class MetadataTab(QtWidgets.QWidget):
 
         # -- diffusion-loss correction (size-resolved data only) --------------
         self.diff_row = QtWidgets.QWidget()
-        frow = QtWidgets.QHBoxLayout(self.diff_row)
+        frow = ControlsFlow(self.diff_row)  # wraps in a narrow window
         frow.setContentsMargins(0, 0, 0, 0)
         frow.addWidget(QtWidgets.QLabel("Diffusion loss — tube length"))
         self.diff_length = QtWidgets.QLineEdit()

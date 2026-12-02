@@ -31,6 +31,7 @@ from ..._core import decay as _decay
 from ..._core._sampling import time_weighted_mean
 from ..logic import helpers
 from ..qt import QtCore, QtWidgets
+from ..view.flow import ControlsFlow
 from ..view.numbers import parse_number
 from . import _autoscale
 from ._base import _copy_button, _copy_table, _export_table, _PlotTab
@@ -365,9 +366,9 @@ class DecayTab(_PlotTab):
         self.canvas.mpl_connect("key_press_event", self._on_key)
         self.canvas.setFocusPolicy(QtCore.Qt.ClickFocus)
 
-    def _build_guess_row(self) -> QtWidgets.QHBoxLayout:
+    def _build_guess_row(self) -> ControlsFlow:
         """Build the selected-fit actions, guess parameters and timing fields."""
-        row = QtWidgets.QHBoxLayout()
+        row = ControlsFlow()  # wraps onto more lines in a narrow window
         self.fit_btn = QtWidgets.QPushButton("Fit")
         self.fit_btn.setObjectName("primary")
         self.fit_btn.setToolTip(

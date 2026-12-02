@@ -274,7 +274,7 @@ QTabBar { qproperty-drawBase: 0; }
 QTabBar::tab {
     background: ${TAB_BG};
     color: ${TAB_TEXT};
-    padding: 11px 28px;
+    padding: 11px 16px;
     margin-right: 5px;
     border: 1px solid ${BORDER_SOFT};
     border-bottom: none;

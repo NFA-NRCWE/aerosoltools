@@ -8,6 +8,7 @@ import pandas as pd
 
 from ..logic import helpers
 from ..qt import QtWidgets
+from ..view.flow import ControlsFlow
 from ..view.models import PandasTableModel
 from ._base import _copy_button, _copy_table, _export_table, _tune_table
 
@@ -21,13 +22,16 @@ class RawDataTab(QtWidgets.QWidget):
         self.main = main
 
         layout = QtWidgets.QVBoxLayout(self)
-        bar = QtWidgets.QHBoxLayout()
+        bar = ControlsFlow()  # wraps in a narrow window
         self.source = QtWidgets.QComboBox()
         self.source.addItems(["Main data", "Extra data"])
         self.source.currentIndexChanged.connect(self.refresh)
         bar.addWidget(QtWidgets.QLabel("Show:"))
         bar.addWidget(self.source)
         self.info = QtWidgets.QLabel("")
+        # The summary line can be long; let it wrap rather than set the width.
+        self.info.setWordWrap(True)
+        self.info.setMinimumWidth(200)
         bar.addWidget(self.info)
         bar.addStretch(1)
         # Export basis (size-resolved data only): the dataset stays dN, but the

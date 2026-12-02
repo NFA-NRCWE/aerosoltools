@@ -29,6 +29,7 @@ from ..view.exposure_limit_picker import (
     record_candidates,
     record_limit,
 )
+from ..view.flow import ControlsFlow
 from ..view.metric_picker import MetricPickerDialog, default_keys, metric_catalog
 from ..view.models import PandasTableModel
 from ..view.numbers import parse_number
@@ -79,7 +80,7 @@ class SummaryTab(QtWidgets.QWidget):
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([240, 900])
 
-        bar = QtWidgets.QHBoxLayout()
+        bar = ControlsFlow()  # wraps in a narrow window
         self.kind = QtWidgets.QComboBox()
         self.kind.addItems(["Activity summary", "Exposure summary"])
         self.kind.currentIndexChanged.connect(self._on_kind_change)
@@ -147,7 +148,7 @@ class SummaryTab(QtWidgets.QWidget):
         # Danish limit-value order fills the STEL/OEL fields below — converted to
         # the metric's unit — and records the order's number and date with the
         # result, so it is clear which limits a summary was compared against.
-        self.oel_bar = QtWidgets.QHBoxLayout()
+        self.oel_bar = ControlsFlow()  # wraps in a narrow window
         self.oel_label = QtWidgets.QLabel("Substance:")
         self.oel_combo = ExposureLimitCombo()
         self.oel_combo.set_limits(exposure_limits.active_list())
@@ -170,7 +171,7 @@ class SummaryTab(QtWidgets.QWidget):
         self._sync_oel_source()
 
         # Third row: exposure-limit parameters (only shown for exposure).
-        self.exp_bar = QtWidgets.QHBoxLayout()
+        self.exp_bar = ControlsFlow()  # wraps in a narrow window
         self.short_limit = self._add_field(
             "STEL (short-term limit):",
             "1.0",

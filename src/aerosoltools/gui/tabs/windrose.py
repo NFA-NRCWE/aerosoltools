@@ -20,6 +20,7 @@ from ..._core.metrics import BASIS_QUANTITY, QUANTITY_BASIS
 from ...intercomparison import wind_rose, wind_rose_inv
 from ..logic import helpers
 from ..qt import QtWidgets
+from ..view.flow import ControlsFlow
 from ..view.widgets import repopulate_combo
 from ._base import _PlotTab
 
@@ -142,7 +143,7 @@ class WindRoseTab(_PlotTab):
         self.controls.addWidget(self.save_btn)
 
         # Second row: the rose's resolution and the inverse rose's settings.
-        opts = QtWidgets.QHBoxLayout()
+        opts = ControlsFlow()  # wraps onto more lines in a narrow window
         self.sectors = QtWidgets.QComboBox()
         self.sectors.addItems([str(n) for n in _SECTORS])
         self.sectors.setToolTip("Number of wind-direction sectors.")

@@ -189,7 +189,9 @@ class DatasetSidebar(QtWidgets.QWidget):
         self._labels: Dict[int, str] = {}
         layout.addWidget(self.list, stretch=1)
 
-        row = QtWidgets.QHBoxLayout()
+        # Two by two, so these buttons do not set the panel's width.
+        row = QtWidgets.QGridLayout()
+        row.setSpacing(6)
         self.rename_btn = QtWidgets.QPushButton("Rename")
         self.rename_btn.setToolTip("Rename the selected dataset.")
         self.rename_btn.clicked.connect(self._emit_rename)
@@ -208,10 +210,10 @@ class DatasetSidebar(QtWidgets.QWidget):
             "the dataset across every plot (Overlay, PSD, …)."
         )
         self.color_btn.clicked.connect(self._emit_color)
-        row.addWidget(self.rename_btn)
-        row.addWidget(self.remove_btn)
-        row.addWidget(self.reload_btn)
-        row.addWidget(self.color_btn)
+        row.addWidget(self.rename_btn, 0, 0)
+        row.addWidget(self.remove_btn, 0, 1)
+        row.addWidget(self.reload_btn, 1, 0)
+        row.addWidget(self.color_btn, 1, 1)
         layout.addLayout(row)
 
         # Combine actions.

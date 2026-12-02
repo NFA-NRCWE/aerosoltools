@@ -18,6 +18,7 @@ import pandas as pd
 
 from ..qt import QtCore, QtWidgets
 from ..tabs import TimeSeriesTab
+from ..view.flow import ControlsFlow
 
 
 class AdjustmentsBox(QtWidgets.QGroupBox):
@@ -43,7 +44,7 @@ class AdjustmentsBox(QtWidgets.QGroupBox):
 
         def _row(label: str) -> QtWidgets.QHBoxLayout:
             """Add a labelled full-width row to the box and return its layout."""
-            r = QtWidgets.QHBoxLayout()
+            r = ControlsFlow()  # wraps in a narrow window
             tag = QtWidgets.QLabel(label)
             tag.setFixedWidth(72)
             r.addWidget(tag)

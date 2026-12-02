@@ -450,6 +450,27 @@ class SlackTabBar(QtWidgets.QTabBar):
         return size
 
 
+class _ShownPageStack(QtWidgets.QStackedWidget):
+    """A stacked widget as large as the page it shows, not its largest page.
+
+    Qt's stack reports the biggest size of *all* its pages, so one wide pane
+    (hidden or not) made every pane that wide and pushed the window into a
+    horizontal scrollbar. Sizing to the shown page lets each pane fit.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.currentChanged.connect(lambda _i: self.updateGeometry())
+
+    def sizeHint(self):  # noqa: N802 - Qt naming
+        page = self.currentWidget()
+        return page.sizeHint() if page is not None else super().sizeHint()
+
+    def minimumSizeHint(self):  # noqa: N802 - Qt naming
+        page = self.currentWidget()
+        return page.minimumSizeHint() if page is not None else super().minimumSizeHint()
+
+
 class TwoRowTabs(QtWidgets.QWidget):
     """A tab widget with two rows of tabs over one shared content area.
 
@@ -476,7 +497,7 @@ class TwoRowTabs(QtWidgets.QWidget):
             # selection still switches back to it.
             bar.tabBarClicked.connect(lambda i, r=row: self._activate(r, i))
             v.addWidget(bar)
-        self.stack = QtWidgets.QStackedWidget()
+        self.stack = _ShownPageStack()
         v.addWidget(self.stack, 1)
         self._stack_index: list[list[int]] = [[], []]
 
